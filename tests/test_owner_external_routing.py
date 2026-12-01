@@ -72,3 +72,68 @@ def test_no_fallback_after_provider_failure(gate,outbound,monkeypatch):
     status,data=signed(gate,{"message":"Merhaba","provider":"auto","allow_external":True})
     assert status==502 and "fixture private detail" not in str(data)
     assert len(outbound)==1
+
+
+@pytest.fixture
+def deepseek_outbound(monkeypatch, outbound):
+    monkeypatch.setenv("OMEGA_EXTERNAL_PROVIDERS", "deepseek,gemini,anthropic")
+    monkeypatch.setenv("OMEGA_AUTO_ORDER", "deepseek,gemini")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "SYNTHETIC_DEEPSEEK_FIXTURE")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-fixture")
+    def send(req):
+        outbound.append(req)
+        return {"choices": [{"message": {"content": "DeepSeek fixture reply", "reasoning_content": "private reasoning fixture"}}]}
+    monkeypatch.setattr(server, "_external_json", send)
+    return outbound
+
+@pytest.mark.parametrize("provider", ["deepseek", "auto"])
+def test_deepseek_signed_route(gate, deepseek_outbound, provider):
+    status, data = signed(gate, {"message":"Merhaba", "provider":provider, "allow_external":True})
+    assert status == 200
+    assert data["provider"] == "deepseek"
+    assert data["model"] == "deepseek-fixture"
+    assert data["text"] == "DeepSeek fixture reply"
+    assert "private reasoning fixture" not in str(data)
+    assert len(deepseek_outbound) == 1
+    req = deepseek_outbound[0]
+    assert req.full_url == "https://api.deepseek.com/chat/completions"
+    assert req.get_header("Authorization") == "Bearer SYNTHETIC_DEEPSEEK_FIXTURE"
+    body = json.loads(req.data)
+    assert body["model"] == "deepseek-fixture"
+    assert body["messages"] == [{"role":"user", "content":"Merhaba"}]
+    assert 0 < body["max_tokens"] <= 1024
+    assert body.get("stream", False) is False
+
+@pytest.mark.parametrize("case,expected", [("no_consent",403), ("missing_key",503),
+    ("disabled",503), ("bad_model",503), ("attachments",400)])
+def test_deepseek_no_unapproved_traffic(gate, deepseek_outbound, monkeypatch, case, expected):
+    payload = {"message":"Merhaba", "provider":"deepseek", "allow_external":True}
+    if case == "no_consent": payload.pop("allow_external")
+    if case == "missing_key": monkeypatch.delenv("DEEPSEEK_API_KEY")
+    if case == "disabled": monkeypatch.setenv("OMEGA_EXTERNAL_PROVIDERS", "gemini")
+    if case == "bad_model": monkeypatch.setenv("DEEPSEEK_MODEL", "https://untrusted.invalid/model")
+    if case == "attachments": payload["attachments"] = [{"name":"private"}]
+    status, _ = signed(gate,payload)
+    assert status == expected
+    assert not deepseek_outbound
+
+def test_deepseek_invalid_or_reasoning_only_reply(gate, deepseek_outbound, monkeypatch):
+    def send(req):
+        deepseek_outbound.append(req)
+        return {"choices":[{"message":{"content":None,"reasoning_content":"not a public reply"}}]}
+    monkeypatch.setattr(server,"_external_json",send)
+    status, data = signed(gate,{"message":"Merhaba","provider":"deepseek","allow_external":True})
+    assert status == 502
+    assert "not a public reply" not in str(data)
+    assert len(deepseek_outbound) == 1
+
+def test_deepseek_failure_has_no_paid_fallback(gate, deepseek_outbound, monkeypatch):
+    def fail(req):
+        deepseek_outbound.append(req)
+        raise RuntimeError("sensitive fixture detail")
+    monkeypatch.setattr(server,"_external_json",fail)
+    status, data = signed(gate,{"message":"Merhaba","provider":"auto","allow_external":True})
+    assert status == 502
+    assert "sensitive fixture detail" not in str(data)
+    assert len(deepseek_outbound) == 1
+    assert deepseek_outbound[0].full_url == "https://api.deepseek.com/chat/completions"
