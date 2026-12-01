@@ -46,3 +46,28 @@ def test_invalid_context_rejected(store):
         store.read_source(SOURCE, owner_id=OWNER, clearance='unknown', as_of=DATE)
     with pytest.raises(ValueError):
         store.read_source(SOURCE, owner_id=OWNER, clearance='restricted', as_of='invalid')
+
+
+@pytest.mark.parametrize('retention_days', [2, 90])
+def test_same_verification_cannot_extend_retention(retention_days):
+    with sqlite3.connect(':memory:') as db:
+        store = MetadataStore(db)
+        source, owner = 'a' * 64, 'b' * 64
+        verified = '2026-11-30T05:00:00Z'
+        store.record_source(source, 'github', owner, 'internal', verified, 1)
+        with pytest.raises(ValueError, match='conflicting or stale provenance'):
+            store.record_source(source, 'github', owner, 'internal', verified, retention_days)
+        assert store.read_source(source, owner_id=owner, clearance='internal',
+                                 as_of='2026-12-01T05:00:00Z') is None
+
+
+def test_same_verification_can_be_replayed_without_extending_retention():
+    with sqlite3.connect(':memory:') as db:
+        store = MetadataStore(db)
+        source, owner = 'a' * 64, 'b' * 64
+        verified = '2026-11-30T05:00:00Z'
+        store.record_source(source, 'github', owner, 'internal', verified, 2)
+        store.record_source(source, 'github', owner, 'internal', verified, 2)
+        store.record_source(source, 'github', owner, 'internal', verified, 1)
+        assert store.read_source(source, owner_id=owner, clearance='internal',
+                                 as_of='2026-12-01T05:00:00Z') is None

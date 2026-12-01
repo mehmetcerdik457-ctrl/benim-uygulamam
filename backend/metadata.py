@@ -48,7 +48,7 @@ class MetadataStore:
         if type(retention_days) is not int or not 1 <= retention_days <= 36500:
             raise ValueError('invalid retention period')
         with self.db:
-            result = self.db.execute('INSERT INTO provenance VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source_id) DO UPDATE SET verified_at=excluded.verified_at, retention_days=excluded.retention_days WHERE provenance.owner_id=excluded.owner_id AND provenance.source_type=excluded.source_type AND provenance.access_level=excluded.access_level AND excluded.verified_at>=provenance.verified_at', (source_id, source_type, owner_id, access_level, verified_at, retention_days))
+            result = self.db.execute('INSERT INTO provenance VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source_id) DO UPDATE SET verified_at=excluded.verified_at, retention_days=excluded.retention_days WHERE provenance.owner_id=excluded.owner_id AND provenance.source_type=excluded.source_type AND provenance.access_level=excluded.access_level AND (excluded.verified_at>provenance.verified_at OR (excluded.verified_at=provenance.verified_at AND excluded.retention_days<=provenance.retention_days))', (source_id, source_type, owner_id, access_level, verified_at, retention_days))
             if result.rowcount != 1:
                 raise ValueError('conflicting or stale provenance')
 
