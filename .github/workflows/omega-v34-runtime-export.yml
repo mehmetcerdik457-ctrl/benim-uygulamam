@@ -1,0 +1,25 @@
+name: OMEGA V34 runtime source export
+on:
+  pull_request:
+    paths:
+      - 'scripts/omega_v34_runtime_export.py'
+      - '.github/workflows/omega-v34-runtime-export.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python -m pip install 'brotli>=1.1,<2'
+      - run: python scripts/omega_v34_runtime_export.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omega-v34-runtime-source
+          path: v34_runtime_candidate/
+          if-no-files-found: error
+          retention-days: 14
