@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 
@@ -13,7 +14,7 @@ DATE = '2026-11-30T05:00:00Z'
 @pytest.fixture
 def store():
     with sqlite3.connect(':memory:') as db:
-        store = MetadataStore(db)
+        store = MetadataStore(db, clock=lambda: datetime(2026, 11, 30, 6, tzinfo=timezone.utc))
         store.record_source(SOURCE, 'github', OWNER, 'confidential', DATE, 1)
         store.record_finding(SOURCE, 'github', 'high', 'open')
         yield store
@@ -51,7 +52,7 @@ def test_invalid_context_rejected(store):
 @pytest.mark.parametrize('retention_days', [2, 90])
 def test_same_verification_cannot_extend_retention(retention_days):
     with sqlite3.connect(':memory:') as db:
-        store = MetadataStore(db)
+        store = MetadataStore(db, clock=lambda: datetime(2026, 11, 30, 6, tzinfo=timezone.utc))
         source, owner = 'a' * 64, 'b' * 64
         verified = '2026-11-30T05:00:00Z'
         store.record_source(source, 'github', owner, 'internal', verified, 1)
@@ -63,7 +64,7 @@ def test_same_verification_cannot_extend_retention(retention_days):
 
 def test_same_verification_can_be_replayed_without_extending_retention():
     with sqlite3.connect(':memory:') as db:
-        store = MetadataStore(db)
+        store = MetadataStore(db, clock=lambda: datetime(2026, 11, 30, 6, tzinfo=timezone.utc))
         source, owner = 'a' * 64, 'b' * 64
         verified = '2026-11-30T05:00:00Z'
         store.record_source(source, 'github', owner, 'internal', verified, 2)
