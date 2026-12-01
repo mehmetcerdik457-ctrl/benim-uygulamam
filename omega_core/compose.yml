@@ -1,0 +1,53 @@
+name: omega-local-candidate
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: omega_bootstrap
+      POSTGRES_DB: omega_local
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password, api_password]
+    volumes:
+      - omega_data:/var/lib/postgresql/data
+      - ./001_init_omega.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+      - ./002_request_nonces.sql:/docker-entrypoint-initdb.d/002_nonces.sql:ro
+      - ./init_local.sh:/docker-entrypoint-initdb.d/003_login.sh:ro
+    networks: [isolated]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U omega_bootstrap -d omega_local"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  api:
+    build:
+      context: .
+    environment:
+      OMEGA_DEVICE_ID: ${OMEGA_DEVICE_ID:?required}
+    secrets: [api_password, device_public]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [isolated]
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).read()"]
+      interval: 4s
+      timeout: 5s
+      retries: 20
+networks:
+  isolated:
+    internal: true
+volumes:
+  omega_data:
+secrets:
+  db_password:
+    file: ${OMEGA_DB_PASSWORD_FILE:?required}
+  api_password:
+    file: ${OMEGA_API_PASSWORD_FILE:?required}
+  device_public:
+    file: ${OMEGA_DEVICE_PUBLIC_FILE:?required}
