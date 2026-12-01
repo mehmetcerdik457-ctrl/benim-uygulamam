@@ -5,20 +5,30 @@ import json
 import subprocess
 import sys
 import time
-import urllib.request
-import urllib.error
+import http.client
+import socket
+import os
 import uuid
 
-BASE = 'http://127.0.0.1:8000'
+SOCKET = os.path.join(os.environ['OMEGA_API_SOCKET_DIR'], 'omega.sock')
 device = 'ci-compose-fixture'
 
 
+class UnixHTTP(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(10)
+        self.sock.connect(SOCKET)
+
+
 def request(path, data=None, headers=None):
+    conn = UnixHTTP('localhost')
     try:
-        with urllib.request.urlopen(urllib.request.Request(BASE + path, data=data, headers=headers or {}), timeout=10) as r:
-            return r.status, json.load(r)
-    except urllib.error.HTTPError as e:
-        return e.code, json.load(e)
+        conn.request('GET' if data is None else 'POST', path, body=data, headers=headers or {})
+        r = conn.getresponse()
+        return r.status, json.loads(r.read())
+    finally:
+        conn.close()
 
 
 def main():
