@@ -201,7 +201,7 @@ def _external_json(req):
     return value
 
 def _external_config(provider):
-    prefix = {"gemini": "GEMINI", "anthropic": "ANTHROPIC"}.get(provider)
+    prefix = {"gemini": "GEMINI", "anthropic": "ANTHROPIC", "deepseek": "DEEPSEEK"}.get(provider)
     if prefix is None:
         return None
     allowed = set(os.getenv("OMEGA_EXTERNAL_PROVIDERS", "").split(","))
@@ -211,9 +211,41 @@ def _external_config(provider):
         return None
     return key, model
 
+def _local_config():
+    if os.getenv("OMEGA_LOCAL_ENABLED") != "true":
+        return None
+    model = os.getenv("OMEGA_LOCAL_MODEL", "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}(?::[A-Za-z0-9][A-Za-z0-9_.-]{0,31})?", model):
+        return None
+    # Do not select known cloud-tagged model names through a local-only route.
+    if re.search(r"(?:^|[-:.])cloud(?:$|[-:.])", model, re.IGNORECASE):
+        return None
+    return model
+
+def _owner_local(message, attachments, model):
+    if attachments:
+        raise ExternalDenied(400, "LOCAL_ATTACHMENTS_DENIED")
+    if model is None:
+        raise ExternalDenied(503, "LOCAL_MODEL_NOT_CONFIGURED")
+    body = {"model":model,"stream":False,
+            "messages":[{"role":"user","content":message}],
+            "options":{"num_predict":1024}}
+    req = urllib.request.Request("http://127.0.0.1:11434/api/chat",
+              data=json_bytes(body), method="POST",
+              headers={"Content-Type":"application/json"})
+    data = _external_json(req)
+    answer = data["message"]["content"]
+    if data.get("done") is not True or not isinstance(answer,str) or not answer.strip():
+        raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+    return {"provider":"local","model":model,"text":answer.strip()}
+
 def _owner_external(payload, message, attachments):
     provider = payload.get("provider")
-    if provider not in ("gemini", "anthropic", "auto", "research"):
+    local = _local_config()
+    if provider == "local" or (provider == "auto" and local is not None):
+        # A selected local request never falls back to a remote service.
+        return _owner_local(message, attachments, local)
+    if provider not in ("gemini", "anthropic", "deepseek", "auto", "research"):
         raise ExternalDenied(409, "PROVIDER_DENIED")
     if payload.get("allow_external") is not True:
         raise ExternalDenied(403, "EXTERNAL_CONSENT_REQUIRED")
@@ -256,6 +288,11 @@ def _owner_external(payload, message, attachments):
         headers = {"x-goog-api-key":key}
         body = {"contents":[{"parts":[{"text":message}]}],
                 "generationConfig":{"maxOutputTokens":1024}}
+    elif provider == "deepseek":
+        url = "https://api.deepseek.com/chat/completions"
+        headers = {"Authorization": "Bearer " + key}
+        body = {"model": model, "max_tokens": 1024, "stream": False,
+                "messages": [{"role": "user", "content": message}]}
     else:
         url = "https://api.anthropic.com/v1/messages"
         headers = {"x-api-key":key,"anthropic-version":"2026-10-21"}
@@ -266,6 +303,10 @@ def _owner_external(payload, message, attachments):
     if provider == "gemini":
         parts = data["candidates"][0]["content"]["parts"]
         chunks = [p["text"] for p in parts if isinstance(p.get("text"),str) and not p.get("thought")]
+    elif provider == "deepseek":
+        # Never return reasoning_content or upstream diagnostics to the caller.
+        content = data["choices"][0]["message"].get("content")
+        chunks = [content] if isinstance(content, str) else []
     else:
         chunks = [p["text"] for p in data["content"] if p.get("type") == "text" and isinstance(p.get("text"),str)]
     answer = "\n".join(chunks).strip()
