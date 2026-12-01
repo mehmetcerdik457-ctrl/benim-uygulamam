@@ -21,9 +21,12 @@ REQUIRED = ("X-Omega-Owner-Id", "X-Omega-Device-Id", "X-Omega-Timestamp",
 
 
 def _decode(s):
-    if not isinstance(s, str) or len(s) > 4096:
+    if not isinstance(s, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,4096}", s):
         raise ValueError("BAD_ENCODING")
-    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    raw = base64.b64decode(s + "=" * (-len(s) % 4), altchars=b"-_", validate=True)
+    if base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != s:
+        raise ValueError("BAD_ENCODING")
+    return raw
 
 
 def configured():
@@ -52,6 +55,10 @@ def authorize(headers, raw, method="POST", path=PATH, now=None):
     if not configured():
         return False, "OWNER_IDENTITY_NOT_PROVISIONED"
     try:
+        if method != "POST" or path != PATH or not isinstance(raw, bytes) or not 1 <= len(raw) <= 65536:
+            return False, "OWNER_AUTH_DENIED"
+        if hasattr(headers, "get_all") and any(len(headers.get_all(name, [])) != 1 for name in REQUIRED):
+            return False, "OWNER_AUTH_REQUIRED"
         h = {name: headers.get(name, "") for name in REQUIRED}
         if not all(isinstance(v, str) and v for v in h.values()):
             return False, "OWNER_AUTH_REQUIRED"
@@ -72,10 +79,12 @@ def authorize(headers, raw, method="POST", path=PATH, now=None):
         if not re.fullmatch(r"[a-f0-9]{32,64}", nonce):
             return False, "OWNER_AUTH_REQUIRED"
         msg = canonical(method, path, raw, ts, nonce, owner, device)
-        _key("OMEGA_OWNER_PUBLIC_DER_B64").verify(
-            _decode(h["X-Omega-Owner-Proof"]), msg, ec.ECDSA(hashes.SHA256()))
-        _key("OMEGA_DEVICE_PUBLIC_DER_B64").verify(
-            _decode(h["X-Omega-Device-Proof"]), msg, ec.ECDSA(hashes.SHA256()))
+        owner_key, device_key = _key("OMEGA_OWNER_PUBLIC_DER_B64"), _key("OMEGA_DEVICE_PUBLIC_DER_B64")
+        der = lambda k: k.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        if der(owner_key) == der(device_key) or hashlib.sha256(der(device_key)).hexdigest() != device:
+            return False, "OWNER_IDENTITY_DENIED"
+        owner_key.verify(_decode(h["X-Omega-Owner-Proof"]), msg, ec.ECDSA(hashes.SHA256()))
+        device_key.verify(_decode(h["X-Omega-Device-Proof"]), msg, ec.ECDSA(hashes.SHA256()))
         db_path = Path(os.environ["OMEGA_NONCE_DB"])
         if not db_path.is_absolute() or not db_path.parent.is_dir():
             return False, "OWNER_AUTH_STORE_UNAVAILABLE"
