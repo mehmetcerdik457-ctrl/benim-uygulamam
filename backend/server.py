@@ -46,8 +46,8 @@ def json_bytes(payload: dict[str, Any]) -> bytes:
 
 
 def client_key(headers: Any, peer_ip: str) -> str:
-    forwarded = (headers.get("X-Forwarded-For") or "").split(",", 1)[0].strip()
-    return forwarded or peer_ip
+    # No verified reverse-proxy trust policy: use the transport peer only.
+    return peer_ip
 
 
 def rate_allowed(key: str, now: float | None = None) -> bool:
@@ -394,9 +394,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(504, {"error": "UPSTREAM_TIMEOUT", "request_id": request_id}, request_id)
             return
         except Exception as exc:
-            code = str(exc)
-            print(f"CHAT_ERROR request_id={request_id} code={code}", flush=True)
-            self._send(502, {"error": code, "request_id": request_id}, request_id)
+            # Exception text may contain provider or credential details.
+            print(f"CHAT_ERROR request_id={request_id} code=UPSTREAM_PROVIDER_ERROR", flush=True)
+            self._send(502, {"error": "UPSTREAM_PROVIDER_ERROR", "request_id": request_id}, request_id)
             return
 
         self._send(
