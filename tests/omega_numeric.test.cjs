@@ -1,0 +1,52 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const html = fs.readFileSync('web/omega-console.html','utf8');
+function engine(){
+  const match = html.match(/\/\* OMEGA_NUMERIC_BEGIN \*\/([\s\S]*?)\/\* OMEGA_NUMERIC_END \*\//);
+  assert.ok(match, 'V7 numerical core must be present in the actual console');
+  return vm.runInNewContext(match[1] + '\n;omegaNumeric');
+}
+test('eight archived tables, known classical sums and dynamic positions',()=>{
+  const e=engine();
+  const r=e.calculate('الله','kabir');
+  assert.equal(r.total,66);
+  assert.equal(e.calculate('محمد','kabir').total,92);
+  assert.equal(e.calculate('اب','positions').total,3);
+  assert.equal(Object.keys(e.tables).length,8);
+  for(const t of Object.values(e.tables)) if(!t.dynamic) assert.equal(t.values.length,28);
+});
+test('all archived static values preserved for the entire alphabet',()=>{
+  const e=engine(), text='ابجدهوزحطيكلمنسعفصقرشتثخذضظغ';
+  for(const [k,t] of Object.entries(e.tables)){
+    const r=e.calculate(text,k);
+    assert.equal(r.total,t.dynamic?406:t.values.reduce((a,b)=>a+b,0));
+  }
+  assert.equal(e.calculate('اب','harfi').total,114);
+  assert.equal(e.calculate('اب','basit').total,630);
+});
+test('embedding and MoE route weights obey source invariants',()=>{
+  const e=engine(), a=e.calculate('محمد','kabir'), b=e.calculate('محمد','maratib');
+  assert.ok(a.rmsError<1e-5);
+  assert.ok(a.routeError<1e-12);
+  assert.notEqual(a.embeddingSum,b.embeddingSum);
+  for(const row of a.routes){
+    assert.equal(row.groups.length,2);
+    assert.equal(new Set(row.experts).size,4);
+    assert.ok(row.experts.every(x=>row.groups.includes(Math.floor(x/4))));
+    assert.ok(row.weights.every(x=>Number.isFinite(x)&&x>0));
+  }
+  assert.equal(JSON.stringify(a),JSON.stringify(e.calculate('محمد','kabir')));
+});
+test('input is bounded and unsupported characters fail closed',()=>{
+  const e=engine();
+  for(const s of ['', 'abc','اa','ا'.repeat(257)]) assert.throws(()=>e.calculate(s,'kabir'));
+  assert.throws(()=>e.calculate('اب','unknown'));
+  assert.equal(e.calculate('مُحَمَّد','kabir').total,92);
+});
+test('actual UI exposes table selection and numerical output',()=>{
+  assert.match(html,/id="numeric-table"/);
+  assert.match(html,/id="numeric-details"/);
+  assert.match(html,/omegaNumeric\.calculate\(/);
+});
