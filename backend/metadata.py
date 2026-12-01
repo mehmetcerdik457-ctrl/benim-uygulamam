@@ -1,6 +1,6 @@
 """OMEGA-017/020: local, metadata-only provenance and findings store."""
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 def _digest(value):
@@ -16,7 +16,13 @@ def _choice(value, allowed):
 
 
 class MetadataStore:
-    def __init__(self, db):
+    def __init__(self, db, *, max_age_seconds=86400, clock=None):
+        if type(max_age_seconds) is not int or max_age_seconds <= 0:
+            raise ValueError('invalid verification freshness limit')
+        if clock is not None and not callable(clock):
+            raise ValueError('invalid trusted clock')
+        self._max_age_seconds = max_age_seconds
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
         if db.in_transaction:
             raise ValueError('database must not have an active transaction')
         self.db = db
@@ -27,6 +33,10 @@ class MetadataStore:
                 owner_id TEXT NOT NULL, access_level TEXT NOT NULL,
                 verified_at TEXT NOT NULL, retention_days INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS provenance_checksums (
+                source_id TEXT PRIMARY KEY REFERENCES provenance(source_id),
+                checksum TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS findings (
                 source_id TEXT NOT NULL REFERENCES provenance(source_id),
                 provider TEXT NOT NULL, risk TEXT NOT NULL, state TEXT NOT NULL,
@@ -34,7 +44,7 @@ class MetadataStore:
             );
         ''')
 
-    def record_source(self, source_id, source_type, owner_id, access_level, verified_at, retention_days):
+    def record_source(self, source_id, source_type, owner_id, access_level, verified_at, retention_days, *, checksum=None):
         _digest(source_id)
         _digest(owner_id)
         _choice(source_type, ('github', 'drive', 'local', 'cloud', 'archive'))
@@ -42,15 +52,36 @@ class MetadataStore:
         if not isinstance(verified_at, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', verified_at):
             raise ValueError('invalid verification time')
         try:
-            datetime.strptime(verified_at, '%Y-%m-%dT%H:%M:%SZ')
+            verified = datetime.strptime(verified_at, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
         except ValueError:
             raise ValueError('invalid verification time') from None
+        now = self._clock()
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError('invalid trusted clock')
+        age = (now - verified).total_seconds()
+        if not 0 <= age <= self._max_age_seconds:
+            raise ValueError('conflicting or stale provenance')
+        if checksum is not None:
+            _digest(checksum)
         if type(retention_days) is not int or not 1 <= retention_days <= 36500:
             raise ValueError('invalid retention period')
-        with self.db:
+        # SAVEPOINT preserves atomicity even on autocommit connections.
+        self.db.execute('SAVEPOINT omega_provenance_write')
+        try:
             result = self.db.execute('INSERT INTO provenance VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source_id) DO UPDATE SET verified_at=excluded.verified_at, retention_days=excluded.retention_days WHERE provenance.owner_id=excluded.owner_id AND provenance.source_type=excluded.source_type AND provenance.access_level=excluded.access_level AND (excluded.verified_at>provenance.verified_at OR (excluded.verified_at=provenance.verified_at AND excluded.retention_days<=provenance.retention_days))', (source_id, source_type, owner_id, access_level, verified_at, retention_days))
             if result.rowcount != 1:
                 raise ValueError('conflicting or stale provenance')
+            pinned = self.db.execute('SELECT checksum FROM provenance_checksums WHERE source_id=?', (source_id,)).fetchone()
+            if pinned is not None and checksum != pinned[0]:
+                raise ValueError('conflicting or stale provenance')
+            if checksum is not None and pinned is None:
+                self.db.execute('INSERT INTO provenance_checksums VALUES (?, ?)', (source_id, checksum))
+        except BaseException:
+            self.db.execute('ROLLBACK TO omega_provenance_write')
+            self.db.execute('RELEASE omega_provenance_write')
+            raise
+        else:
+            self.db.execute('RELEASE omega_provenance_write')
 
     def record_finding(self, source_id, provider, risk, state):
         _digest(source_id)
