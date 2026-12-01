@@ -1,6 +1,7 @@
 """Real P-256 signature/replay HTTP integration, synthetic provider; no real credentials."""
 import base64
 import json
+import hashlib
 import os
 import sys
 import threading
@@ -19,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 import owner_auth_v1 as auth
 import server
 
-TEST_DEVICE_ID = "a" * 64  # Synthetic lowercase SHA-256-shaped device identity.
+def device_fingerprint(private_key):
+    der = private_key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return hashlib.sha256(der).hexdigest()
 
 
 def b64(data):
@@ -33,7 +36,7 @@ def gate(tmp_path, monkeypatch):
     der = lambda k: k.public_key().public_bytes(
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     monkeypatch.setenv("OMEGA_OWNER_ID", "owner-test")
-    monkeypatch.setenv("OMEGA_DEVICE_ID", TEST_DEVICE_ID)
+    monkeypatch.setenv("OMEGA_DEVICE_ID", device_fingerprint(device))
     monkeypatch.setenv("OMEGA_OWNER_PUBLIC_DER_B64", b64(der(owner)))
     monkeypatch.setenv("OMEGA_DEVICE_PUBLIC_DER_B64", b64(der(device)))
     monkeypatch.setenv("OMEGA_NONCE_DB", str(tmp_path / "nonce.sqlite"))
@@ -55,7 +58,9 @@ def gate(tmp_path, monkeypatch):
         thread.join(timeout=3)
 
 
-def signed_headers(owner, device, raw, *, timestamp=None, nonce=None, device_identity=TEST_DEVICE_ID):
+def signed_headers(owner, device, raw, *, timestamp=None, nonce=None, device_identity=None):
+    if device_identity is None:
+        device_identity = device_fingerprint(device)
     ts = str(int(time.time()) if timestamp is None else timestamp)
     nonce = nonce or uuid.uuid4().hex
     proof = auth.canonical("POST", auth.PATH, raw, ts, nonce, "owner-test", device_identity)
@@ -146,7 +151,7 @@ def test_invalid_signature_denied(gate):
     url, owner, device = gate
     raw = b'{"message":"Merhaba"}'
     other_key = ec.generate_private_key(ec.SECP256R1())
-    status, data = post(url, raw, signed_headers(owner, other_key, raw))
+    status, data = post(url, raw, signed_headers(owner, other_key, raw, device_identity=device_fingerprint(device)))
     assert (status, data["error"]) == (403, "OWNER_AUTH_DENIED")
 
 
