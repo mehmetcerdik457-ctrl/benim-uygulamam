@@ -1,0 +1,30 @@
+name: OMEGA consolidated Android dual proof
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install existing pinned verifier and test runner
+        run: python -m pip install -r requirements.txt pytest
+      - name: HTTP and original Android Java envelope
+        run: |
+          mkdir -p android_evidence
+          python -m pytest -q tests/test_backend_owner_v1.py tests/test_backend_contract.py tests/fixtures/android_v1/cross_language_contract.py --junitxml=android_evidence/junit.xml
+          git rev-parse HEAD > android_evidence/source_commit.txt
+          cd android_evidence
+          sha256sum junit.xml source_commit.txt > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omega-consolidated-android-evidence
+          path: android_evidence/
+          if-no-files-found: error
+          retention-days: 14
