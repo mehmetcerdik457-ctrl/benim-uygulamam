@@ -201,7 +201,7 @@ def _external_json(req):
     return value
 
 def _external_config(provider):
-    prefix = {"gemini": "GEMINI", "anthropic": "ANTHROPIC"}.get(provider)
+    prefix = {"gemini": "GEMINI", "anthropic": "ANTHROPIC", "deepseek": "DEEPSEEK"}.get(provider)
     if prefix is None:
         return None
     allowed = set(os.getenv("OMEGA_EXTERNAL_PROVIDERS", "").split(","))
@@ -213,7 +213,7 @@ def _external_config(provider):
 
 def _owner_external(payload, message, attachments):
     provider = payload.get("provider")
-    if provider not in ("gemini", "anthropic", "auto", "research"):
+    if provider not in ("gemini", "anthropic", "deepseek", "auto", "research"):
         raise ExternalDenied(409, "PROVIDER_DENIED")
     if payload.get("allow_external") is not True:
         raise ExternalDenied(403, "EXTERNAL_CONSENT_REQUIRED")
@@ -256,6 +256,11 @@ def _owner_external(payload, message, attachments):
         headers = {"x-goog-api-key":key}
         body = {"contents":[{"parts":[{"text":message}]}],
                 "generationConfig":{"maxOutputTokens":1024}}
+    elif provider == "deepseek":
+        url = "https://api.deepseek.com/chat/completions"
+        headers = {"Authorization": "Bearer " + key}
+        body = {"model": model, "max_tokens": 1024, "stream": False,
+                "messages": [{"role": "user", "content": message}]}
     else:
         url = "https://api.anthropic.com/v1/messages"
         headers = {"x-api-key":key,"anthropic-version":"2026-10-21"}
@@ -266,6 +271,10 @@ def _owner_external(payload, message, attachments):
     if provider == "gemini":
         parts = data["candidates"][0]["content"]["parts"]
         chunks = [p["text"] for p in parts if isinstance(p.get("text"),str) and not p.get("thought")]
+    elif provider == "deepseek":
+        # Never return reasoning_content or upstream diagnostics to the caller.
+        content = data["choices"][0]["message"].get("content")
+        chunks = [content] if isinstance(content, str) else []
     else:
         chunks = [p["text"] for p in data["content"] if p.get("type") == "text" and isinstance(p.get("text"),str)]
     answer = "\n".join(chunks).strip()
