@@ -28,14 +28,14 @@ services:
       db:
         condition: service_healthy
     networks: [isolated]
-    ports:
-      - "127.0.0.1:8000:8000"
+    volumes:
+      - ${OMEGA_API_SOCKET_DIR:?required}:/run/omega-api
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).read()"]
+      test: ["CMD", "python", "-c", "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(4); s.connect('/run/omega-api/omega.sock'); s.sendall(b'GET /api/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n'); assert b' 200 ' in s.recv(1024).splitlines()[0]"]
       interval: 4s
       timeout: 5s
       retries: 20
