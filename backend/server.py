@@ -421,6 +421,35 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
+        if path == "/omega-console":
+            # Local operator view only; never expose it through a public proxy.
+            host = self.headers.get("Host", "")
+            allowed_hosts = {"127.0.0.1:" + str(self.server.server_port),
+                             "localhost:" + str(self.server.server_port)}
+            if (self.path != path or self.client_address[0] != "127.0.0.1"
+                    or len(self.headers.get_all("Host", [])) != 1
+                    or host not in allowed_hosts
+                    or self.headers.get("Forwarded") is not None
+                    or self.headers.get("X-Forwarded-For") is not None):
+                self._send(403, {"error": "LOCAL_CONSOLE_ONLY"})
+                return
+            try:
+                import web_console
+                page = web_console.render(self.server.server_port, self)
+                csp = web_console.content_policy(page)
+            except Exception:
+                self._send(503, {"error": "CONSOLE_EVIDENCE_UNAVAILABLE"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", csp)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
         if path == "/api/health":
             self._send(
                 200,
