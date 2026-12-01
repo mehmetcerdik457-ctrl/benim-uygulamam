@@ -17,6 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import owner_auth_v1
+import re
+import urllib.parse
 
 VERSION = "0.1.0"
 OPENAI_URL = "https://api.openai.com/v1/responses"
@@ -177,6 +179,100 @@ def call_openai(message: str, attachments: list[dict[str, Any]]) -> tuple[str, s
     return text, model
 
 
+
+class ExternalDenied(ValueError):
+    def __init__(self, status, code):
+        self.status, self.code = status, code
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+def _external_json(req):
+    # Fixed endpoints only, no redirect carrying a credential or query elsewhere.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    with opener.open(req, timeout=15) as response:
+        raw = response.read(1048577)
+    if len(raw) > 1048576:
+        raise RuntimeError("UPSTREAM_RESPONSE_TOO_LARGE")
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+    return value
+
+def _external_config(provider):
+    prefix = {"gemini": "GEMINI", "anthropic": "ANTHROPIC"}.get(provider)
+    if prefix is None:
+        return None
+    allowed = set(os.getenv("OMEGA_EXTERNAL_PROVIDERS", "").split(","))
+    key = os.getenv(prefix + "_API_KEY", "").strip()
+    model = os.getenv(prefix + "_MODEL", "").strip()
+    if provider not in allowed or not key or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", model):
+        return None
+    return key, model
+
+def _owner_external(payload, message, attachments):
+    provider = payload.get("provider")
+    if provider not in ("gemini", "anthropic", "auto", "research"):
+        raise ExternalDenied(409, "PROVIDER_DENIED")
+    if payload.get("allow_external") is not True:
+        raise ExternalDenied(403, "EXTERNAL_CONSENT_REQUIRED")
+    if attachments:
+        raise ExternalDenied(400, "EXTERNAL_ATTACHMENTS_DENIED")
+    if provider == "research":
+        if payload.get("public_query") is not True:
+            raise ExternalDenied(403, "PUBLIC_QUERY_REQUIRED")
+        if os.getenv("OMEGA_PUBLIC_RESEARCH_ENABLED") != "true":
+            raise ExternalDenied(503, "RESEARCH_NOT_CONFIGURED")
+        if len(message) > 300:
+            raise ExternalDenied(400, "QUERY_TOO_LONG")
+        params = urllib.parse.urlencode({"action":"query","list":"search","srsearch":message,
+                    "srlimit":5,"srprop":"","format":"json","formatversion":2})
+        req = urllib.request.Request("https://en.wikipedia.org/w/api.php?" + params,
+                  headers={"User-Agent":"OMEGA-Candidate/1.0 (public encyclopedia search)"})
+        data = _external_json(req)
+        rows = data["query"]["search"]
+        if not isinstance(rows, list):
+            raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+        sources = []
+        for row in rows[:5]:
+            page = row["pageid"]
+            title = row["title"]
+            if type(page) is not int or page <= 0 or not isinstance(title,str) or not title.strip():
+                raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+            sources.append({"title":title[:300],"url":"https://en.wikipedia.org/?curid=" + str(page)})
+        return {"provider":"research","sources":sources,"source_scope":"public_search_results",
+                "text":"Kaynak araması tamamlandı. Sonuçlar bağımsız doğrulanmış bilgi değildir."}
+    if provider == "auto":
+        # Select before sending; never send the same message to another provider on error.
+        order = os.getenv("OMEGA_AUTO_ORDER", "").split(",")
+        provider = next((p for p in order if _external_config(p)), None)
+    cfg = _external_config(provider)
+    if cfg is None:
+        raise ExternalDenied(503, "PROVIDER_NOT_CONFIGURED")
+    key, model = cfg
+    if provider == "gemini":
+        url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+        headers = {"x-goog-api-key":key}
+        body = {"contents":[{"parts":[{"text":message}]}],
+                "generationConfig":{"maxOutputTokens":1024}}
+    else:
+        url = "https://api.anthropic.com/v1/messages"
+        headers = {"x-api-key":key,"anthropic-version":"2026-10-21"}
+        body = {"model":model,"max_tokens":1024,"messages":[{"role":"user","content":message}]}
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                  headers={**headers,"Content-Type":"application/json"})
+    data = _external_json(req)
+    if provider == "gemini":
+        parts = data["candidates"][0]["content"]["parts"]
+        chunks = [p["text"] for p in parts if isinstance(p.get("text"),str) and not p.get("thought")]
+    else:
+        chunks = [p["text"] for p in data["content"] if p.get("type") == "text" and isinstance(p.get("text"),str)]
+    answer = "\n".join(chunks).strip()
+    if not answer:
+        raise RuntimeError("UPSTREAM_EMPTY_RESPONSE")
+    return {"provider":provider,"model":model,"text":answer}
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "MEHMET-AI-Backend/" + VERSION
 
@@ -245,9 +341,6 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             self._send(400, {"error": "INVALID_JSON", "request_id": request_id}, request_id)
             return
-        if payload.get("provider", "openai") != "openai":
-            self._send(409, {"error": "PROVIDER_DENIED", "request_id": request_id}, request_id)
-            return
         message = payload.get("message")
         if not isinstance(message, str) or not 0 < len(message.strip()) <= MAX_MESSAGE_CHARS:
             self._send(400, {"error": "MESSAGE_DENIED", "request_id": request_id}, request_id)
@@ -255,6 +348,17 @@ class Handler(BaseHTTPRequestHandler):
         attachments = payload.get("attachments", [])
         if not isinstance(attachments, list):
             self._send(400, {"error": "ATTACHMENTS_DENIED", "request_id": request_id}, request_id)
+            return
+        if payload.get("provider", "openai") != "openai":
+            try:
+                result = _owner_external(payload, message.strip(), attachments)
+            except ExternalDenied as exc:
+                self._send(exc.status, {"error":exc.code,"request_id":request_id}, request_id)
+                return
+            except Exception:
+                self._send(502, {"error":"UPSTREAM_PROVIDER_ERROR","request_id":request_id}, request_id)
+                return
+            self._send(200, {**result,"request_id":request_id,"contract":"OMEGA-OWNER-API-V1"}, request_id)
             return
         if not configured():
             self._send(503, {"error": "PROVIDER_NOT_CONFIGURED", "request_id": request_id}, request_id)
