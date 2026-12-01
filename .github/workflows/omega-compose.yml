@@ -1,0 +1,55 @@
+name: OMEGA local Compose smoke
+on:
+  pull_request:
+    paths:
+      - 'omega_core/**'
+      - '.github/workflows/omega-compose.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OMEGA_DEVICE_ID: ci-compose-fixture
+      COMPOSE_PROJECT_NAME: omega-ci-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Create disposable credentials and P-256 fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$(mktemp -d "$RUNNER_TEMP/omega-compose.XXXXXX")"
+          openssl rand -hex 32 > "$d/db-password"
+          openssl rand -hex 32 > "$d/api-password"
+          openssl ecparam -name prime256v1 -genkey -noout -out "$d/fixture-private.pem"
+          openssl pkey -in "$d/fixture-private.pem" -pubout -out "$d/device-public.pem"
+          chmod 644 "$d/db-password" "$d/api-password" "$d/device-public.pem"
+          mkdir "$d/socket"
+          chmod 777 "$d/socket" # private parent directory limits host access
+          echo "OMEGA_API_SOCKET_DIR=$d/socket" >> "$GITHUB_ENV"
+          echo "OMEGA_DB_PASSWORD_FILE=$d/db-password" >> "$GITHUB_ENV"
+          echo "OMEGA_API_PASSWORD_FILE=$d/api-password" >> "$GITHUB_ENV"
+          echo "OMEGA_DEVICE_PUBLIC_FILE=$d/device-public.pem" >> "$GITHUB_ENV"
+          echo "OMEGA_CI_PRIVATE_FILE=$d/fixture-private.pem" >> "$GITHUB_ENV"
+      - name: Build and start dedicated local stack
+        run: docker compose -f omega_core/compose.yml up --build --wait --wait-timeout 120
+      - name: Check nonroot container and actual signed HTTP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker compose -f omega_core/compose.yml exec -T api id -u)" = 10001
+          test -S "$OMEGA_API_SOCKET_DIR/omega.sock"
+          test -z "$(docker compose -f omega_core/compose.yml port api 8000 2>/dev/null || true)"
+          python omega_core/smoke_local.py "$OMEGA_CI_PRIVATE_FILE"
+      - name: Tear down CI-only isolated fixture
+        if: always()
+        run: |
+          if [ -n "${OMEGA_CI_PRIVATE_FILE:-}" ]; then
+            docker compose -f omega_core/compose.yml down -v --remove-orphans
+            rm -f -- "$OMEGA_CI_PRIVATE_FILE" "$OMEGA_API_PASSWORD_FILE" "$OMEGA_DB_PASSWORD_FILE" "$OMEGA_DEVICE_PUBLIC_FILE"
+          fi
