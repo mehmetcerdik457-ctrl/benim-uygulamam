@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'scripts/omega_v34_runtime_export.py'
+      - 'omega_runtime/**'
       - '.github/workflows/omega-v34-runtime-export.yml'
   workflow_dispatch:
 permissions:
@@ -17,6 +18,8 @@ jobs:
           persist-credentials: false
       - run: python -m pip install 'brotli>=1.1,<2'
       - run: python scripts/omega_v34_runtime_export.py
+      - name: Verify actual V34 local orchestration
+        run: PYTHONPATH="$PWD/v34_runtime_candidate:$PWD" python -m unittest omega_runtime.ci_lane_contract -v
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: omega-v34-runtime-source
