@@ -1,14 +1,14 @@
-import { pipeline, env } from '/runtime/transformers.web.min.js';
 const MODEL='onnx-community/SmolLM2-135M-Instruct-ONNX-MHA', REVISION='5b6682c7c9df18f004bfb7e635cba3f3d98537d8';
-env.allowLocalModels=true;env.allowRemoteModels=false;env.localModelPath='/models/';
-env.backends.onnx.wasm.wasmPaths=new URL('/runtime/',self.location.origin).href;
-env.backends.onnx.wasm.numThreads=1;env.backends.onnx.wasm.proxy=false;
 let model=null,busy=false;
 self.onmessage=async({data})=>{
  if(busy)return;
  busy=true;
  try{
   if(data?.kind==='load'&&!model){
+   const {pipeline,env}=await import('/runtime/transformers.web.min.js');
+   env.allowLocalModels=true;env.allowRemoteModels=false;env.localModelPath='/models/';
+   env.backends.onnx.wasm.wasmPaths=new URL('/runtime/',self.location.origin).href;
+   env.backends.onnx.wasm.numThreads=1;env.backends.onnx.wasm.proxy=false;
    model=await pipeline('text-generation',MODEL,{revision:REVISION,dtype:'q4',device:'wasm'});
    env.allowRemoteModels=false;
    self.postMessage({kind:'ready'});
