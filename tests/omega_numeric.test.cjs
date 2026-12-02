@@ -68,3 +68,18 @@ test('V7 causal attention preserves norms, masks future tokens and normalizes ro
   const two=e.calculate('اا','kabir').attention.output[0];
   assert.deepEqual(Array.from(one),Array.from(two));
 });
+
+test('V7 expert FFN and ascending Kabir decomposition preserve arithmetic contracts',()=>{
+  const e=engine();
+  for(const s of ['ا','اب','محمد','غ'.repeat(256)]){
+    const a=e.calculate(s,'kabir');
+    assert.equal(a.ffn.contributions,4*a.length);
+    assert.equal(a.ffn.output.length,a.length);
+    assert.ok(a.ffn.output.every(r=>r.length===8&&r.every(Number.isFinite)));
+    assert.ok(Math.abs(a.ffn.routedSum+a.ffn.sharedSum-a.ffn.outputSum)<1e-8);
+    assert.equal(e.calculate(a.kabirDecomposition,'kabir').total,a.total);
+    assert.equal(a.attention.futureMass,0);
+  }
+  assert.equal(e.calculate('اب','kabir').kabirDecomposition,'ج');
+  assert.equal(e.calculate('اب','saghir').kabirDecomposition,'ج');
+});
