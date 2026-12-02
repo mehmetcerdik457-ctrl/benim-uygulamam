@@ -1,6 +1,6 @@
 import { pipeline, env } from '/runtime/transformers.web.min.js';
 const MODEL='onnx-community/SmolLM2-135M-Instruct-ONNX-MHA', REVISION='5b6682c7c9df18f004bfb7e635cba3f3d98537d8';
-env.allowLocalModels=false;env.remoteHost='https://huggingface.co/';
+env.allowLocalModels=true;env.allowRemoteModels=false;env.localModelPath='/models/';
 env.backends.onnx.wasm.wasmPaths=new URL('/runtime/',self.location.origin).href;
 env.backends.onnx.wasm.numThreads=1;env.backends.onnx.wasm.proxy=false;
 let model=null,busy=false;
@@ -19,5 +19,5 @@ self.onmessage=async({data})=>{
    if(!answer||answer===data.prompt)throw Error('NO_OUTPUT');
    self.postMessage({kind:'answer',answer});
   }else throw Error('INVALID_STATE');
- }catch{self.postMessage({kind:'error'});}finally{busy=false;}
+ }catch(e){console.error('OMEGA model runtime:',e?.name,e?.message);self.postMessage({kind:'error'});}finally{busy=false;}
 };
