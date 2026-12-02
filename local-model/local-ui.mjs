@@ -7,7 +7,7 @@ $('load').addEventListener('click',()=>{
  $('load').disabled=true;$('stop').disabled=false;state('Model dosyaları yükleniyor…');
  try{worker=new Worker('/local-worker.mjs',{type:'module'});}catch{stop('Tarayıcı modeli desteklemiyor.');return;}
  timer=setTimeout(()=>stop('Yükleme zaman sınırına ulaştı.'),240000);
- worker.onerror=()=>stop('Model çalışma ortamı başlatılamadı.');
+ worker.onerror=(event)=>{console.error('OMEGA worker error',event.message);stop('Model çalışma ortamı başlatılamadı.');};
  worker.onmessage=({data})=>{
   clearTimeout(timer);timer=null;
   if(data.kind==='ready'){ready=true;state('Yerel model hazır.');$('send').disabled=false}
