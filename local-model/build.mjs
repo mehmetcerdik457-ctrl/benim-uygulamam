@@ -1,10 +1,15 @@
 import { mkdir,copyFile,readdir,readFile,rename,unlink } from 'node:fs/promises';import { join,dirname } from 'node:path';
+import {build as bundle} from 'esbuild';
 import {createHash} from 'node:crypto';import {createWriteStream} from 'node:fs';import {Readable,Transform} from 'node:stream';import {pipeline} from 'node:stream/promises';
 await mkdir('public/runtime',{recursive:true});
 const source='node_modules/@huggingface/transformers/dist';
 const files=await readdir(source);
 if(!files.includes('transformers.web.min.js')||!files.some(x=>x.endsWith('.wasm')))throw Error('Pinned runtime assets missing');
 for(const x of files.filter(x=>/\.(?:js|mjs|wasm)$/.test(x)))await copyFile(join(source,x),join('public/runtime',x));
+// Resolve browser bare package imports at build time; never load packages from a CDN.
+const result=await bundle({entryPoints:[join(source,'transformers.web.min.js')],outfile:'public/runtime/transformers.web.min.js',bundle:true,platform:'browser',format:'esm',target:'es2022',minify:true,metafile:true,logLevel:'warning'});
+for(const output of Object.values(result.metafile.outputs))for(const item of output.imports||[])if(item.external&&!/^\.{1,2}\//.test(item.path))throw Error('Unbundled browser module: '+item.path);
+console.log('OMEGA_BROWSER_BUNDLE_OK');
 for(const f of ['local-model.html','local-worker.mjs','local-ui.mjs'])await copyFile(f,join('public',f));
 
 // Download only these immutable public model files at build time. No token is sent.
