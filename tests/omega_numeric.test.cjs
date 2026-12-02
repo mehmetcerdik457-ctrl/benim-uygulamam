@@ -50,3 +50,21 @@ test('actual UI exposes table selection and numerical output',()=>{
   assert.match(html,/id="numeric-details"/);
   assert.match(html,/omegaNumeric\.calculate\(/);
 });
+test('V7 causal attention preserves norms, masks future tokens and normalizes rows',()=>{
+  const e=engine();
+  for(const text of ['ا','اب','محمد','ا'.repeat(256)]){
+    const r=e.calculate(text,'kabir'),a=r.attention,n=r.length;
+    assert.ok(a, 'attention metrics must exist');
+    assert.ok(a.ropeNormError < 1e-9);
+    assert.equal(a.futureMass,0);
+    assert.ok(a.rowSumError < 1e-12);
+    assert.equal(a.allowedCells,n*(n+1)/2);
+    assert.equal(a.maskedCells,n*(n-1)/2);
+    assert.equal(a.output.length,n);
+    assert.ok(a.output.every(row=>row.length===4&&row.every(Number.isFinite)));
+    assert.ok(Number.isFinite(a.outputSum));
+  }
+  const one=e.calculate('ا','kabir').attention.output[0];
+  const two=e.calculate('اا','kabir').attention.output[0];
+  assert.deepEqual(Array.from(one),Array.from(two));
+});
