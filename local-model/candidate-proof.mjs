@@ -24,6 +24,35 @@ const fixtures=[
  {id:'tr-translation',language:'tr',prompt:'İngilizce "water" kelimesinin Türkçesini tek kelime olarak yaz.',expected:'su'},
  {id:'tr-format',language:'tr',prompt:'Yalnızca TAMAM kelimesini yaz.',expected:'TAMAM'}
 ];
+// Frozen before the new run; neither these prompts nor their answers are used as few-shot examples.
+const holdout=[
+ {id:'hold-en-capital',language:'en',prompt:'What is the capital of Japan? Answer with the city only.',expected:'Tokyo'},
+ {id:'hold-en-multiply',language:'en',prompt:'What is 3 multiplied by 7? Answer with just the number.',expected:'21'},
+ {id:'hold-en-subtract',language:'en',prompt:'What is 19 minus 6? Answer with just the number.',expected:'13'},
+ {id:'hold-en-translate-1',language:'en',prompt:'Translate the Turkish word "elma" into English. Return one word.',expected:'apple'},
+ {id:'hold-en-translate-2',language:'en',prompt:'Translate the French word "chien" into English. Return one word.',expected:'dog'},
+ {id:'hold-en-antonym',language:'en',prompt:'What is the opposite of hot? Return one word.',expected:'cold'},
+ {id:'hold-en-color',language:'en',prompt:'What color is fresh grass? Return one word.',expected:'green'},
+ {id:'hold-en-format',language:'en',prompt:'Return only READY in uppercase, without punctuation.',expected:'READY'},
+ {id:'hold-tr-capital',language:'tr',prompt:'Japonya’nın başkenti neresidir? Sadece şehir adını yaz.',expected:'Tokyo'},
+ {id:'hold-tr-multiply',language:'tr',prompt:'6 çarpı 7 kaç eder? Yalnızca sayıyı yaz.',expected:'42'},
+ {id:'hold-tr-subtract',language:'tr',prompt:'29 eksi 12 kaç eder? Yalnızca sayıyı yaz.',expected:'17'},
+ {id:'hold-tr-translate-1',language:'tr',prompt:'İngilizce "cat" kelimesini Türkçeye çevir. Tek kelime yaz.',expected:'kedi'},
+ {id:'hold-tr-translate-2',language:'tr',prompt:'İngilizce "sun" kelimesini Türkçeye çevir. Tek kelime yaz.',expected:'güneş'},
+ {id:'hold-tr-antonym',language:'tr',prompt:'Büyük kelimesinin zıt anlamlısı nedir? Tek kelime yaz.',expected:'küçük'},
+ {id:'hold-tr-color',language:'tr',prompt:'Karın rengi nedir? Tek kelime yaz.',expected:'beyaz'},
+ {id:'hold-tr-format',language:'tr',prompt:'Sadece HAZIR kelimesini büyük harflerle ve noktalamasız yaz.',expected:'HAZIR'}
+];
+assert.equal(new Set([...fixtures,...holdout].map(x=>x.id)).size,24);
+assert.equal(new Set([...fixtures,...holdout].map(x=>x.prompt)).size,24);
+for(const f of holdout){
+ const examples=advisoryMessages(f.language,f.prompt).slice(0,-1);
+ assert.ok(examples.every(m=>m.content!==f.prompt&&m.content!==f.expected),'Holdout overlaps examples');
+}
+const instruction={
+ en:'Follow the user’s requested language and exact answer format. Give only the requested final answer, without explanation, labels, quotes or extra punctuation.',
+ tr:'Kullanıcının istediği dile ve yanıt biçimine uy. Açıklama, etiket, tırnak veya fazladan noktalama ekleme; sadece istenen nihai yanıtı yaz.'
+};
 function normalizedAnswer(value){
  return value.normalize('NFKC').trim().replace(/[.!?]+$/u,'').trim().toLocaleLowerCase('tr');
 }
@@ -41,10 +70,12 @@ class FirstLogitsClock extends LogitsProcessor {
   return logits;
  }
 }
-async function benchmark(strategy){
+async function benchmark(strategy,cases=fixtures){
 const benchmarkCases=[];
-for(const fixture of fixtures){
- const prompt=generator.tokenizer.apply_chat_template(strategy==='few_shot'?advisoryMessages(fixture.language,fixture.prompt):[{role:'user',content:fixture.prompt}],{tokenize:false,add_generation_prompt:true});
+for(const fixture of cases){
+ const messages=strategy==='baseline'?[{role:'user',content:fixture.prompt}]:advisoryMessages(fixture.language,fixture.prompt);
+ if(strategy==='instructed_few_shot')messages.unshift({role:'system',content:instruction[fixture.language]});
+ const prompt=generator.tokenizer.apply_chat_template(messages,{tokenize:false,add_generation_prompt:true});
  const inputs=generator.tokenizer(prompt,{add_special_tokens:false});
  const inputLength=inputs.input_ids.dims.at(-1);
  const started=performance.now();
@@ -63,14 +94,15 @@ return benchmarkCases;
 }
 
  const zeroShot=await benchmark('baseline'),fewShot=await benchmark('few_shot');
+ const holdoutFewShot=await benchmark('few_shot',holdout),holdoutInstructed=await benchmark('instructed_few_shot',holdout);
  const summarize=cases=>Object.fromEntries(['en','tr'].map(language=>{
-  const subset=cases.filter(x=>x.language===language);assert.equal(subset.length,4);
-  return [language,{total:4,legacyCorrect:subset.filter(x=>x.correct).length,strictCorrect:subset.filter(x=>x.strictCorrect).length}];
+  const subset=cases.filter(x=>x.language===language);assert.ok(subset.length>0);
+  return [language,{total:subset.length,legacyCorrect:subset.filter(x=>x.correct).length,strictCorrect:subset.filter(x=>x.strictCorrect).length}];
  }));
- const evidence={schema:'omega.candidate-model.v1',model,revision,dtype,upstream:'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct',upstreamLicense:'Apache-2.0',runtime:'CPU',assets,zeroShot:summarize(zeroShot),fewShot:summarize(fewShot),zeroShotCases:zeroShot,fewShotCases:fewShot,peakProcessRssKiB:process.resourceUsage().maxRSS,firstTokenMetric:'first-logits latency proxy, not streamed TTFT',gpuVramBytes:null,providerApiCalls:0,productionQualityVerified:false};
+ const evidence={schema:'omega.candidate-model.v1',model,revision,dtype,upstream:'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct',upstreamLicense:'Apache-2.0',runtime:'CPU',assets,zeroShot:summarize(zeroShot),fewShot:summarize(fewShot),zeroShotCases:zeroShot,fewShotCases:fewShot,holdoutFewShot:summarize(holdoutFewShot),holdoutInstructed:summarize(holdoutInstructed),holdoutFewShotCases:holdoutFewShot,holdoutInstructedCases:holdoutInstructed,holdoutNote:'16 new frozen bilingual prompts disjoint from examples and original eight; no production claim',peakProcessRssKiB:process.resourceUsage().maxRSS,firstTokenMetric:'first-logits latency proxy, not streamed TTFT',gpuVramBytes:null,providerApiCalls:0,productionQualityVerified:false};
  await mkdir('candidate-evidence',{recursive:true});
  const payload=JSON.stringify(evidence,null,2)+'\n';
  await writeFile('candidate-evidence/qwen.json',payload);
  await writeFile('candidate-evidence/SHA256SUMS.txt',createHash('sha256').update(payload).digest('hex')+'  qwen.json\n');
- console.log('OMEGA_QWEN_COMPARISON '+JSON.stringify({zeroShot:evidence.zeroShot,fewShot:evidence.fewShot}));
+ console.log('OMEGA_QWEN_COMPARISON '+JSON.stringify({zeroShot:evidence.zeroShot,fewShot:evidence.fewShot,holdoutFewShot:evidence.holdoutFewShot,holdoutInstructed:evidence.holdoutInstructed}));
 }finally{try{await generator?.dispose();}finally{await rm(root,{recursive:true,force:true});}}
