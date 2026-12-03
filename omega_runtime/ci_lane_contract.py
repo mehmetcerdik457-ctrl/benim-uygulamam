@@ -62,4 +62,60 @@ class LaneTests(unittest.TestCase):
         with self.assertRaises(RuntimeError): self.coordinator.run_one('fixture-owner')
         self.assertEqual(self.coordinator.queue.status_for_owner(b['id'],'fixture-owner')['status'],'READY')
 
+
+    def test_batch_step_budget_leaves_remaining_approved_task_ready(self):
+        c=self.coordinator
+        tasks=[self.submit('budget-'+str(i)) for i in range(3)]
+        for task in tasks: c.approve('fixture-owner',task['id'])
+        report=c.run_batch('fixture-owner',max_steps=2,max_seconds=10)
+        self.assertEqual(report['reason'],'STEP_BUDGET')
+        self.assertEqual(len(report['results']),2)
+        self.assertEqual(len({r['id'] for r in report['results']}),2)
+        self.assertFalse(report['independent_acceptance'])
+        remaining=set(t['id'] for t in tasks)-set(r['id'] for r in report['results'])
+        self.assertEqual(len(remaining),1)
+        self.assertEqual(c.queue.status_for_owner(remaining.pop(),'fixture-owner')['status'],'READY')
+        self.assertTrue(c.worker.verify())
+
+    def test_zero_time_budget_never_dispatches(self):
+        c=self.coordinator
+        task=self.submit()
+        c.approve('fixture-owner',task['id'])
+        report=c.run_batch('fixture-owner',max_steps=2,max_seconds=0)
+        self.assertEqual(report['reason'],'TIME_BUDGET')
+        self.assertEqual(report['results'],[])
+        self.assertEqual(c.queue.status_for_owner(task['id'],'fixture-owner')['status'],'READY')
+
+    def test_stop_latch_and_wrong_principal(self):
+        c=self.coordinator
+        task=self.submit()
+        c.approve('fixture-owner',task['id'])
+        with self.assertRaises(PermissionError): c.request_stop('intruder')
+        with self.assertRaises(PermissionError): c.run_batch('intruder',max_steps=1,max_seconds=1)
+        c.request_stop('fixture-owner')
+        self.assertIsNone(c.run_one('fixture-owner'))
+        report=c.run_batch('fixture-owner',max_steps=2,max_seconds=10)
+        self.assertEqual(report['reason'],'STOP_REQUESTED')
+        self.assertEqual(report['results'],[])
+        self.assertEqual(c.queue.status_for_owner(task['id'],'fixture-owner')['status'],'READY')
+
+    def test_empty_and_invalid_budget(self):
+        c=self.coordinator
+        self.assertEqual(c.run_batch('fixture-owner',max_steps=1,max_seconds=1)['reason'],'QUEUE_EMPTY')
+        for steps,seconds in [(0,1),(33,1),(True,1),(1,-1),(1,float('nan')),(1,31)]:
+            with self.assertRaises(ValueError): c.run_batch('fixture-owner',max_steps=steps,max_seconds=seconds)
+
+    def test_elapsed_budget_stops_before_next_dispatch(self):
+        from unittest.mock import patch
+        c=self.coordinator
+        tasks=[self.submit('elapsed-'+str(i)) for i in range(2)]
+        for task in tasks: c.approve('fixture-owner',task['id'])
+        # Patch only the clock boundary; the actual worker and SQLite queue run.
+        with patch('omega_runtime.lanes.time.monotonic',side_effect=[100.0,100.0,102.0]):
+            report=c.run_batch('fixture-owner',max_steps=2,max_seconds=1)
+        self.assertEqual(report['reason'],'TIME_BUDGET')
+        self.assertEqual(len(report['results']),1)
+        remaining=next(t['id'] for t in tasks if t['id']!=report['results'][0]['id'])
+        self.assertEqual(c.queue.status_for_owner(remaining,'fixture-owner')['status'],'READY')
+
 if __name__=='__main__': unittest.main()
