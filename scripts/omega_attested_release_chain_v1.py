@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 FIELDS = ('source_commit', 'artifact_sha256', 'rollback_sha256', 'acceptance_sha256', 'target', 'deployment_id', 'challenge')
 STAGES = ('build', 'deploy', 'smoke', 'rollback')
+BUNDLE_FILES = {'artifact': 'artifact_sha256', 'rollback': 'rollback_sha256', 'acceptance': 'acceptance_sha256'}
 
 
 def match(value, pattern):
@@ -27,12 +28,12 @@ def bounded_read(path, limit):
     return data
 
 
-def log_hash(root, rel):
+def file_hash(root, rel, max_bytes=None):
     if not isinstance(rel, str) or len(rel) > 240 or '\\' in rel or ':' in rel:
-        raise ValueError('invalid log path')
+        raise ValueError('invalid evidence path')
     parts = rel.split('/')
     if any(x in ('', '.', '..') for x in parts):
-        raise ValueError('invalid log path')
+        raise ValueError('invalid evidence path')
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     fd = os.open(root, flags | os.O_DIRECTORY)
     try:
@@ -41,15 +42,27 @@ def log_hash(root, rel):
             os.close(fd)
             fd = child
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 25*1024*1024:
-            raise ValueError('invalid log file')
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size == 0
+                or (max_bytes is not None and info.st_size > max_bytes)):
+            raise ValueError('invalid evidence file')
+        digest = hashlib.sha256()
+        size = 0
         with os.fdopen(fd, 'rb', closefd=False) as stream:
-            data = stream.read(25*1024*1024 + 1)
-        if not data or len(data) > 25*1024*1024:
-            raise ValueError('invalid log size')
-        return hashlib.sha256(data).hexdigest()
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                size += len(block)
+                if size > info.st_size:
+                    raise ValueError('evidence changed during verification')
+                digest.update(block)
+        final = os.fstat(fd)
+        if size != info.st_size or final.st_mtime_ns != info.st_mtime_ns or final.st_ctime_ns != info.st_ctime_ns:
+            raise ValueError('evidence changed during verification')
+        return digest.hexdigest()
     finally:
         os.close(fd)
+
+
+def log_hash(root, rel):
+    return file_hash(root, rel, max_bytes=25 * 1024 * 1024)
 
 
 def verify(receipt, root, auditor_key, owner_key, expected):
@@ -101,6 +114,26 @@ def verify(receipt, root, auditor_key, owner_key, expected):
     return {'attestation_verified': True, 'production_accepted': False}
 
 
+def verify_bundle(receipt, root, auditor_key, owner_key, expected, paths):
+    """Bind independently selected bundle files to the authenticated receipt."""
+    verdict = {**verify(receipt, root, auditor_key, owner_key, expected), 'bundle_files_verified': False}
+    if not verdict['attestation_verified']:
+        return verdict
+    try:
+        if not isinstance(paths, dict) or set(paths) != set(BUNDLE_FILES):
+            raise ValueError('missing or unexpected bundle paths')
+        bundle_paths = set(paths.values())
+        stage_paths = {stage['log_path'] for stage in receipt['payload']['stages']}
+        if len(bundle_paths) != len(BUNDLE_FILES) or bundle_paths & stage_paths:
+            raise ValueError('bundle and stage evidence must use separate files')
+        for role, field in BUNDLE_FILES.items():
+            if file_hash(root, paths[role]) != expected[field]:
+                raise ValueError('bundle digest mismatch')
+    except (OSError, TypeError, ValueError):
+        return verdict
+    return {**verdict, 'bundle_files_verified': True}
+
+
 def unique(pairs):
     result = {}
     for key, value in pairs:
@@ -118,13 +151,22 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('receipt', 'expected', 'root', 'auditor-key', 'owner-key'):
         p.add_argument('--'+name, type=Path, required=True)
+    p.add_argument('--bundle-paths', type=Path, help='Operator-selected JSON paths for candidate, rollback and acceptance files')
     args = p.parse_args()
+    bundle_mode = args.bundle_paths is not None
     try:
-        result = verify(read_json(args.receipt), args.root, args.auditor_key, args.owner_key, read_json(args.expected))
+        inputs = (read_json(args.receipt), args.root, args.auditor_key, args.owner_key, read_json(args.expected))
+        if bundle_mode:
+            result = verify_bundle(*inputs, read_json(args.bundle_paths))
+        else:
+            result = verify(*inputs)
     except Exception:
         result = {'attestation_verified': False, 'production_accepted': False}
+        if bundle_mode:
+            result['bundle_files_verified'] = False
     print(json.dumps(result, sort_keys=True))
-    return 0 if result['attestation_verified'] else 1
+    verified = result['bundle_files_verified'] if bundle_mode else result['attestation_verified']
+    return 0 if verified else 1
 
 
 if __name__ == '__main__':
