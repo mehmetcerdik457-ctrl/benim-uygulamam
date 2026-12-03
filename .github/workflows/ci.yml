@@ -31,7 +31,9 @@ jobs:
       - name: Run metadata regression tests
         run: |
           mkdir -p metadata_evidence
-          python -m pytest -q tests/test_omega_metadata.py tests/test_metadata_read_scope.py tests/test_metadata_freshness.py --junitxml=metadata_evidence/junit.xml
+          python -m pytest -q tests/test_omega_metadata.py tests/test_metadata_read_scope.py \
+            tests/test_metadata_freshness.py tests/test_omega_local_retrieval.py \
+            --junitxml=metadata_evidence/junit.xml
           git rev-parse HEAD > metadata_evidence/source_commit.txt
           cd metadata_evidence
           sha256sum junit.xml source_commit.txt > SHA256SUMS.txt

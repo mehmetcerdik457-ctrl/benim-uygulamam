@@ -24,3 +24,23 @@ OPENAI_MODEL defaults to gpt-5.6-luna. Allowed models are controlled with OPENAI
 - provider errors do not leak response bodies
 - no API key in browser/PWA
 - research and owner auth remain fail-closed until their dedicated phases
+
+## Yerel belge arama
+
+`python -m backend.retrieval` seçilmiş Markdown, JSON ve TXT belgelerini SQLite içinde çevrimdışı arar. Kaynak seçimi için göreli dosya yolu ve daha önce onaylanmış SHA-256 gerekir. Her sonuç yerel kaynak yolunu, satır numarasını, içerik sürümünü ve doğrulama zamanını içerir.
+
+```sh
+retrieval_dir=$(mktemp -d)
+owner_id=$(printf '%s' 'local-operator' | sha256sum | cut -d' ' -f1)
+doc_sha256=$(sha256sum README.md | cut -d' ' -f1)
+python -m backend.retrieval --db "$retrieval_dir/index.sqlite" --owner-id "$owner_id" --clearance public \
+  ingest --root . --path README.md --sha256 "$doc_sha256" --access-level public
+python -m backend.retrieval --db "$retrieval_dir/index.sqlite" --owner-id "$owner_id" --clearance public \
+  search 'OMEGA'
+python -m backend.retrieval --db "$retrieval_dir/index.sqlite" --owner-id "$owner_id" --clearance public \
+  forget README.md
+```
+
+Dosya onayı ve gizlilik sınıflandırması yerel işleticiye aittir. `--owner-id` ve `--clearance` işleticiye ait kapsam etiketleridir. SQLite dizini işletim sistemi hesabının erişimiyle korunur. Yalnızca yerel dizinde tutulması onaylanmış, hassas olmayan `public` ve `internal` belgeler kullanılabilir. Tanınan sır biçimlerini içeren belgeler geri çevrilir. Dizin ve içeriği Git'e eklemeyin.
+
+Arama aynı satırda bütün terimleri arar ve bu satırı güvenilmeyen içerik olarak işaretler. Yeni dosya özeti aynı yolun önceki dizin kaydını değiştirir. Varsayılan 30 günlük saklama süresi sona erince kayıt aramada görünmez. `forget` kaynak dosyasını koruyarak dizindeki satırları, terimleri ve provenance kaydını kaldırır. Etkin SQLite dizini dışında kalan kopyalar ayrıca yönetilir. PDF, sohbet dışa aktarımı ve semantik reranking bu yerel akışın kapsamı dışındadır.
