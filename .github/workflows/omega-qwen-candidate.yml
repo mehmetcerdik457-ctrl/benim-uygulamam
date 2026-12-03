@@ -30,6 +30,33 @@ jobs:
         run: timeout 720s node candidate-proof.mjs
       - name: Verify evidence
         run: cd candidate-evidence && sha256sum -c SHA256SUMS.txt
+      - name: Publish verified aggregate scores
+        run: |
+          node --input-type=module <<'JS'
+          import {appendFileSync, readFileSync} from 'node:fs';
+          const evidence = JSON.parse(readFileSync('candidate-evidence/qwen.json', 'utf8'));
+          const labels = {
+            zeroShot: 'Original zero-shot',
+            fewShot: 'Original few-shot',
+            holdoutFewShot: 'Holdout few-shot',
+            holdoutInstructed: 'Holdout instructed',
+          };
+          function ratio({strictCorrect, total}) {
+            if (!Number.isInteger(strictCorrect) || !Number.isInteger(total)
+                || strictCorrect < 0 || strictCorrect > total || total < 1) {
+              throw new Error('Invalid aggregate score');
+            }
+            return strictCorrect + '/' + total;
+          }
+          const rows = Object.entries(labels).map(([key, label]) => [
+            label, ratio(evidence[key].en), ratio(evidence[key].tr),
+          ]);
+          const table = ['### Qwen bilingual comparison', '', '| Strategy | English | Turkish |',
+            '| --- | --- | --- |', ...rows.map(row => '| ' + row.join(' | ') + ' |')];
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, table.join('\n') + '\n');
+          const aggregate = rows.map(([label, en, tr]) => label + ' EN ' + en + ' TR ' + tr);
+          console.log('::notice file=local-model/candidate-proof.mjs,line=1,title=OMEGA Qwen scores::' + aggregate.join(' | '));
+          JS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: omega-qwen-candidate-evidence
