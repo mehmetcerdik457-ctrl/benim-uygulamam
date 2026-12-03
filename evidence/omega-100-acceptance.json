@@ -210,7 +210,7 @@
     {
       "id": "OMEGA-042",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Real pinned ONNX CPU and browser inference observed in CI 47095915934; Ollama/llama.cpp selection and benchmark comparison are not independently accepted."
     },
     {
       "id": "OMEGA-043",
@@ -225,7 +225,7 @@
     {
       "id": "OMEGA-045",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Pinned model provenance and browser build CI 47095915934 are implementation evidence; independent requirement receipt and full model catalog coverage are missing."
     },
     {
       "id": "OMEGA-046",
@@ -245,7 +245,7 @@
     {
       "id": "OMEGA-049",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Basic English factual inference observed; no complete Turkish/English accuracy, throughput, TTFT, VRAM and cost benchmark or signed independent receipt."
     },
     {
       "id": "OMEGA-050",
@@ -270,7 +270,7 @@
     {
       "id": "OMEGA-054",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Two raw advisory outputs in CI 47095915934 failed semantic planning; candidate 3610a8c57b54816c879506ec2a89218cd98fb3a2 adds bounded model-choice proof, not independent verification of all five roles."
     },
     {
       "id": "OMEGA-055",
@@ -325,7 +325,7 @@
     {
       "id": "OMEGA-065",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "174 Python tests and 5 subtests passed in CI 47095915873; full required CI coverage and independent acceptance not verified."
     },
     {
       "id": "OMEGA-066",
@@ -430,7 +430,7 @@
     {
       "id": "OMEGA-086",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Integrated tests ran in CI 47095915873; complete unit, integration, regression, security and E2E coverage and independent evidence remain unverified."
     },
     {
       "id": "OMEGA-087",
@@ -500,7 +500,7 @@
     {
       "id": "OMEGA-100",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Integrated candidate CI and debug APK evidence recorded; independent auditor and owner receipts plus real deployment, device and rollback acceptance not verified."
     }
   ],
   "implementation_test_evidence": [
@@ -519,6 +519,32 @@
       "result": "354_PASS_0_SKIP",
       "canonical_patch_sha256": "125c69fbdce826631f76aba5f1a76cdfcd07915b5cd9dc1bccf6d1b544fb2779",
       "scope": "isolated non-superuser PostgreSQL 16 CI; no production acceptance"
+    },
+    {
+      "suite": "Integrated roadmap guard and Python regression",
+      "run_id": "47095915873",
+      "commit": "af9f0a8c4e210949fcf956f1845c98ce74e7b08f",
+      "result": "174_PASS_5_SUBTESTS",
+      "artifact_zip_sha256": "7b0e303575130e2831858df9b1197a1cefcad7a840eea4fbfd30ea09d7622b7c",
+      "scope": "PR 143 merge-ref CI, public checklist and offline acceptance gate; no independent or production acceptance"
+    },
+    {
+      "suite": "Integrated CPU and Chromium inference",
+      "run_id": "47095915934",
+      "commit": "af9f0a8c4e210949fcf956f1845c98ce74e7b08f",
+      "result": "CPU_AND_BROWSER_PASS_ADVISORY_SEMANTIC_FAIL",
+      "artifact_zip_sha256": "a7b8a7c50764675289ca2f0541b65379fe9e0c1218816071a57341a249ffc6dc",
+      "scope": "PR 143 merge-ref CI; local Paris answer; zero browser external requests; raw planner/reviewer were non-plans, so no advisory quality or production acceptance"
+    },
+    {
+      "suite": "KRAL Genesis debug APK build",
+      "repository": "mehmetcerdik457-ctrl/Gpt-asistan",
+      "run_id": "47068608803",
+      "commit": "a5f81975be3be6c13e07f57e923cf6544ccc82d8",
+      "result": "ASSEMBLE_DEBUG_PASS",
+      "artifact_id": "15701360890",
+      "artifact_zip_sha256": "f28c5fb9bdb342e0057349d2cc9f5b0f792e66d9c2bd65e392ca3b79487ec084",
+      "scope": "Debug APK only; no production signing, device acceptance or deployment"
     }
   ]
 }
