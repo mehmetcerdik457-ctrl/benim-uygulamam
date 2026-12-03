@@ -33,5 +33,5 @@ oluşturduğu ve güvenilir SHA-256 kaydı bulunan arşivleri kullanın.
 
 Geri yükleme aynı PostgreSQL ana sürümünde `omega_restore_` ile başlayan yeni
 bir veritabanı açar. Şema ve veriler tek işlemde geri yüklenir. Arşiv verisi
-yüklenemezse işlem geri alınır ve hedef veritabanı ayrı kalır. API ayarları,
-orijinal veritabanı, cihaz anahtarları ve küme parola dosyaları korunur.
+yüklenemezse işlem geri alınır ve hedef veritabanı ayrı kalır. API'yi geri
+yüklenen hedefe geçirmek ayrı bir yapılandırma adımıdır.
