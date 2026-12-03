@@ -45,4 +45,15 @@ Dosya onayı ve gizlilik sınıflandırması yerel işleticiye aittir. `--owner-
 
 Arama, bütün terimleri içeren satırları BM25 ile sıralar. Terim ve satır uzunluğu istatistikleri, arayan işleticiye açık ve saklama süresi dolmamış satırlardan hesaplanır. Eşit skorda kaynak yolu ve satır numarası kullanılır. Dönen satırlar güvenilmeyen içerik olarak işaretlenir.
 
-Yeni dosya özeti aynı yolun önceki dizin kaydını değiştirir. Varsayılan 30 günlük saklama süresi sona erince kayıt aramada görünmez. `forget` kaynak dosyasını koruyarak dizindeki satırları, terimleri ve provenance kaydını kaldırır. Etkin SQLite dizini dışında kalan kopyalar ayrıca yönetilir. PDF, sohbet dışa aktarımı ve semantik yeniden sıralama için ayrı bileşenler gerekir.
+Yeni dosya özeti aynı yolun önceki dizin kaydını değiştirir. Varsayılan 30 günlük saklama süresi sona erince kayıt aramada görünmez. `forget` kaynak dosyasını koruyarak dizindeki satırları, terimleri ve provenance kaydını kaldırır. Etkin SQLite dizini dışında kalan kopyalar ayrıca yönetilir.
+
+### Sohbet dışa aktarımı
+
+Onaylı ve hassas bilgi içermeyen bir sohbeti UTF-8 `.jsonl` dosyasıyla aktarabilirsiniz. İlk satır biçim sürümünü, sonraki her satır bir iletiyi içerir. İleti rolü `user`, `assistant` veya `system` olabilir. Zamanı UTC olarak yazın. Bu şema sağlayıcıların özel dışa aktarım biçimlerinden bağımsızdır.
+
+```jsonl
+{"schema":"omega.chat-export.v1"}
+{"role":"user","timestamp":"2026-11-28T16:52:00Z","text":"Çevrimdışı kurulum nasıl çalışır?"}
+```
+
+Yukarıdaki `ingest` komutunda sohbet dosyasını ve onaylanmış SHA-256 özetini verip `--format chat-jsonl` ekleyin. Arama ileti metnini sıralar ve özgün dosya satırıyla birlikte rolü ve zamanı döndürür. Geçersiz veya tanınan sır biçimi içeren tek ileti, aktarımın tamamını geri çevirir. PDF ve semantik yeniden sıralama için ayrı bileşenler gerekir.

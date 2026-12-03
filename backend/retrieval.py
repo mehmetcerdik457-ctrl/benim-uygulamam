@@ -22,6 +22,10 @@ MAX_LINE_CHARS = 1000
 MAX_INDEX_TERMS = 8192
 MAX_QUERY_CHARS = 256
 FORMATS = {".md", ".markdown", ".json", ".txt"}
+CHAT_SUFFIX = ".jsonl"
+CHAT_SCHEMA = "omega.chat-export.v1"
+CHAT_ROLES = {"user", "assistant", "system"}
+UTC_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 LEVELS = ("public", "internal")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 TERMS = re.compile(r"[^\W_]+", re.UNICODE)
@@ -50,7 +54,7 @@ def _source_path(path):
         or not candidate.parts
         or any(part.startswith(".") for part in candidate.parts)
         or any(char in path for char in ("\\", ":", "\x00", "\n", "\r"))
-        or candidate.suffix.lower() not in FORMATS
+        or candidate.suffix.lower() not in FORMATS | {CHAT_SUFFIX}
     ):
         raise RetrievalDenied("invalid document path")
     return candidate
@@ -69,6 +73,10 @@ def _terms(text):
 
 def _term_count(text):
     return len(_terms(text))
+
+
+def _line_text(path, body):
+    return json.loads(body)["text"] if path.lower().endswith(CHAT_SUFFIX) else body
 
 
 def _bm25_score(text, corpus_size, average_length, document_frequencies):
@@ -105,27 +113,104 @@ def read_authorized_document(root, path, sha256):
     return data
 
 
-def _text_lines(path, data):
+def _document_text(data):
     if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_DOCUMENT_BYTES:
         raise RetrievalDenied("invalid document size or type")
     try:
-        text = data.decode("utf-8-sig")
-        checked_text = text
-        if path.suffix.lower() == ".json":
+        return data.decode("utf-8-sig")
+    except UnicodeError:
+        raise RetrievalDenied("invalid UTF-8 document") from None
+
+
+def _check_indexable_text(text):
+    if any(
+        unicodedata.category(char) in ("Cc", "Cf", "Cs") and char not in "\t\r\n"
+        for char in text
+    ) or SECRET.search(text):
+        raise RetrievalDenied("sensitive or unsupported document")
+
+
+def _text_lines(path, text):
+    _check_indexable_text(text)
+    if path.suffix.lower() == ".json":
+        try:
             # Check decoded JSON too, including escaped property names and values.
             checked_text = json.dumps(json.loads(text), ensure_ascii=False)
-    except (ValueError, RecursionError):
-        raise RetrievalDenied("invalid UTF-8 document or JSON") from None
-    if (
-        any(unicodedata.category(char) in ("Cc", "Cf") and char not in "\t\r\n" for char in text)
-        or SECRET.search(text)
-        or SECRET.search(checked_text)
-    ):
-        raise RetrievalDenied("sensitive or unsupported document")
+        except (ValueError, RecursionError):
+            raise RetrievalDenied("invalid JSON document") from None
+        if SECRET.search(checked_text):
+            raise RetrievalDenied("sensitive or unsupported document")
     lines = text.splitlines()
     if not 1 <= len(lines) <= MAX_LINES or any(len(line) > MAX_LINE_CHARS for line in lines):
         raise RetrievalDenied("document line limit exceeded")
-    return lines
+    return [(number, line, line) for number, line in enumerate(lines, 1)]
+
+
+def _unique_object(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError("duplicate JSON member")
+        result[key] = value
+    return result
+
+
+def _chat_message(line):
+    try:
+        message = json.loads(line, object_pairs_hook=_unique_object)
+        if not isinstance(message, dict) or set(message) != {"role", "timestamp", "text"}:
+            raise ValueError("unsupported message fields")
+        role, timestamp, content = (message[name] for name in ("role", "timestamp", "text"))
+        if (
+            not isinstance(role, str) or role not in CHAT_ROLES
+            or not isinstance(timestamp, str) or not UTC_TIMESTAMP.fullmatch(timestamp)
+            or not isinstance(content, str) or not content.strip() or len(content) > MAX_LINE_CHARS
+        ):
+            raise ValueError("invalid message values")
+        datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, RecursionError):
+        raise RetrievalDenied("invalid chat message") from None
+    _check_indexable_text(content)
+    return message
+
+
+def _chat_lines(text):
+    _check_indexable_text(text)
+    lines = text.removesuffix("\n").split("\n")
+    if not 2 <= len(lines) <= MAX_LINES or any(len(line) > MAX_LINE_CHARS for line in lines):
+        raise RetrievalDenied("chat export line limit exceeded")
+    try:
+        header = json.loads(lines[0], object_pairs_hook=_unique_object)
+    except (ValueError, RecursionError):
+        raise RetrievalDenied("invalid chat export header") from None
+    if header != {"schema": CHAT_SCHEMA}:
+        raise RetrievalDenied("unknown chat export schema")
+    rows = []
+    for number, line in enumerate(lines[1:], 2):
+        message = _chat_message(line)
+        body = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+        rows.append((number, body, message["text"]))
+    return rows
+
+
+def _document_lines(path, data, document_format):
+    source = _source_path(path)
+    suffix = source.suffix.lower()
+    if document_format == "chat-jsonl" and suffix == CHAT_SUFFIX:
+        return _chat_lines(_document_text(data))
+    if document_format == "document" and suffix in FORMATS:
+        return _text_lines(source, _document_text(data))
+    raise RetrievalDenied("choose the approved format matching the source extension")
+
+
+def _citation(path, line, body, checksum, verified):
+    result = dict(path=path, line=line, text=body, revision=checksum,
+                  verified_at=verified, untrusted_content=True)
+    if path.lower().endswith(CHAT_SUFFIX):
+        message = json.loads(body)
+        result["text"] = message["text"]
+        result["chat"] = {name: message[name] for name in ("role", "timestamp")}
+    return result
 
 
 class LocalRetrieval:
@@ -136,6 +221,7 @@ class LocalRetrieval:
         self._clock = clock if clock is not None else lambda: datetime.now(timezone.utc)
         self._read_only = read_only
         db.create_function("omega_term_count", 1, _term_count, deterministic=True)
+        db.create_function("omega_line_text", 2, _line_text, deterministic=True)
         db.create_function("omega_bm25_score", 4, _bm25_score, deterministic=True)
         if read_only:
             return
@@ -188,10 +274,10 @@ class LocalRetrieval:
         self.db.execute("DELETE FROM provenance_checksums WHERE source_id=?", (source_id,))
         self.db.execute("DELETE FROM provenance WHERE source_id=?", (source_id,))
 
-    def ingest(self, path, data, *, owner_id, access_level, retention_days=30):
+    def ingest(self, path, data, *, owner_id, access_level, retention_days=30, document_format="document"):
         _identity(owner_id, access_level)
-        lines = _text_lines(_source_path(path), data)
-        tokens = [(number, term) for number, line in enumerate(lines, 1) for term in set(_terms(line))]
+        lines = _document_lines(path, data, document_format)
+        tokens = [(number, term) for number, _, text in lines for term in set(_terms(text))]
         if len(tokens) > MAX_INDEX_TERMS:
             raise RetrievalDenied("document term limit exceeded")
         if type(retention_days) is not int or not 1 <= retention_days <= 365:
@@ -222,7 +308,7 @@ class LocalRetrieval:
             self.db.execute("INSERT INTO knowledge_documents VALUES (?, ?, ?)", (source_id, owner_id, path))
             self.db.executemany(
                 "INSERT INTO knowledge_lines VALUES (?, ?, ?)",
-                ((source_id, number, line) for number, line in enumerate(lines, 1)),
+                ((source_id, number, body) for number, body, _ in lines),
             )
             self.db.executemany(
                 "INSERT INTO knowledge_tokens VALUES (?, ?, ?)",
@@ -261,7 +347,7 @@ class LocalRetrieval:
             ), frequencies AS (
                 SELECT json_group_object(term, frequency) AS distribution FROM term_counts
             ), lengths AS MATERIALIZED (
-                SELECT omega_term_count(l.body) AS token_count
+                SELECT omega_term_count(omega_line_text(e.path, l.body)) AS token_count
                 FROM eligible e JOIN knowledge_lines l ON l.source_id=e.source_id
             ), corpus AS (
                 SELECT COUNT(*) AS size, AVG(token_count) AS average_length
@@ -272,12 +358,10 @@ class LocalRetrieval:
             JOIN eligible e ON e.source_id=m.source_id
             JOIN knowledge_lines l ON (l.source_id=m.source_id AND l.line=m.line)
             CROSS JOIN corpus c CROSS JOIN frequencies f
-            ORDER BY omega_bm25_score(l.body, c.size, c.average_length, f.distribution) DESC,
+            ORDER BY omega_bm25_score(omega_line_text(e.path, l.body), c.size, c.average_length, f.distribution) DESC,
                      e.path COLLATE BINARY, l.line LIMIT ?
         """, (owner_id, owner_id, clearance, now, now, *terms, len(terms), limit))
-        return [dict(path=path, line=line, text=body, revision=checksum,
-                     verified_at=verified, untrusted_content=True)
-                for path, line, body, checksum, verified in rows]
+        return [_citation(*row) for row in rows]
 
     def forget(self, path, *, owner_id, clearance):
         _source_path(path)
@@ -329,6 +413,7 @@ def main():
     ingest.add_argument("--root", type=Path, required=True)
     ingest.add_argument("--path", required=True)
     ingest.add_argument("--sha256", required=True)
+    ingest.add_argument("--format", choices=("document", "chat-jsonl"), default="document")
     ingest.add_argument("--access-level", choices=LEVELS, required=True)
     ingest.add_argument("--retention-days", type=int, default=30)
     search = actions.add_parser("search")
@@ -346,7 +431,8 @@ def main():
                     raise RetrievalDenied("document classification exceeds clearance")
                 data = read_authorized_document(args.root, args.path, args.sha256)
                 report = {"revision": index.ingest(args.path, data, owner_id=args.owner_id,
-                                                   access_level=args.access_level, retention_days=args.retention_days)}
+                                                   access_level=args.access_level, retention_days=args.retention_days,
+                                                   document_format=args.format)}
             elif args.action == "search":
                 report = {"results": index.search(args.query, owner_id=args.owner_id,
                                                   clearance=args.clearance, limit=args.limit)}
