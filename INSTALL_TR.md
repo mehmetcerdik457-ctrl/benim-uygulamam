@@ -60,3 +60,6 @@ Onaylı yerel görevlerin plan, durum, duraklatma ve denetim çıktıları için
 Kalıcı eski kayıtlar ve rollerle PostgreSQL geçişini sınamak için
 [izole geçiş provasını](docs/OMEGA_PERSISTED_MIGRATION_TR.md) kullanın.
 Bu prova Git geçmişi bulunan çalışma ağacında çalışır.
+
+Seçilmiş Markdown, JSON ve metin dosyalarında yerel arama ve satır kaynakları
+için [belge dizini komutlarına](backend/README.md) bakın.

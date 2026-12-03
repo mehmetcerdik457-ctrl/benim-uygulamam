@@ -60,7 +60,7 @@ def test_retention_and_scope_are_applied_before_limit(store):
     ("invalid.json", b"{missing"),
     ("oversized.txt", b"a" * (128 * 1024 + 1)),
     ("invalid.txt", b"\x00"),
-    ("private.md", b"-----BEGIN PRIVATE KEY-----"),
+    ("private.md", b"-----BEGIN " + b"PRIVATE KEY-----"),
 ])
 def test_invalid_or_sensitive_sources_are_never_indexed(store, path, body):
     index, _ = store

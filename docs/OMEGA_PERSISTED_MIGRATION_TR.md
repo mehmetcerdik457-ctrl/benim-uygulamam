@@ -1,8 +1,8 @@
 # OMEGA schema4 geçiş provası
 
 Prova, `4ee47fcf566cd594ade2c33996637b55482a68d8` commit’indeki nonce
-öncesi şemayı kurar ve `70897dc24cb1e747d6d5dcfc71f6b622a8ddd2ef`
-commit’indeki `002_request_nonces.sql` geçişini uygular. `001_init_omega.sql`
+öncesi şemayı kurar ve seçilen aday commit’indeki
+`002_request_nonces.sql` geçişini uygular. `001_init_omega.sql`
 dosyasının iki commit’te bayt düzeyinde eşleştiğini denetler.
 
 Yerel Docker'da sabit özetli PostgreSQL imajlarını kullanır. İmaj yoksa Docker Hub'dan bu özete göre çeker.
