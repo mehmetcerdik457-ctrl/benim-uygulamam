@@ -20,6 +20,8 @@ jobs:
           persist-credentials: false
       - name: Install pinned model runtime
         run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Verify bilingual scoring and prompt construction
+        run: node --test bilingual-quality.test.mjs
       - name: Execute real local inference and bounded advisory task
         env:
           HF_HUB_DISABLE_TELEMETRY: '1'
