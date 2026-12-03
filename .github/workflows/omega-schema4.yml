@@ -1,0 +1,57 @@
+name: OMEGA Schema4 isolated restore
+on:
+  pull_request:
+    paths:
+      - 'omega_core/**'
+      - '.github/workflows/omega-schema4.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  schema4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_admin
+          POSTGRES_PASSWORD: ci-ephemeral-only
+          POSTGRES_DB: omega_schema4_disposable
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci_admin -d omega_schema4_disposable"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: ci_admin
+      PGPASSWORD: ci-ephemeral-only
+      PGDATABASE: omega_schema4_disposable
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Migrate fresh disposable database and verify actual ACL
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(psql -At -v ON_ERROR_STOP=1 -c 'SELECT current_database()')" = omega_schema4_disposable
+          psql -v ON_ERROR_STOP=1 -f omega_core/001_init_omega.sql
+          psql -v ON_ERROR_STOP=1 -f omega_core/test_schema4.sql
+
+      - name: Apply nonce migration and provision disposable non-admin API identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f omega_core/002_request_nonces.sql
+          psql -v ON_ERROR_STOP=1 -c "CREATE ROLE omega_http LOGIN PASSWORD 'ci-ephemeral-only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+          psql -v ON_ERROR_STOP=1 -c 'GRANT omega_core_service TO omega_http'
+      - name: Execute real signed FastAPI PostgreSQL contract
+        env:
+          OMEGA_CI_API_DSN: postgresql://omega_http:ci-ephemeral-only@127.0.0.1:5432/omega_schema4_disposable
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install 'fastapi>=0.115,<1' 'psycopg[binary]>=3.2,<3.4' 'cryptography>=44,<50' 'httpx>=0.27,<1' 'pytest>=8,<10'
+          python -m pytest -q omega_core/ci_contract.py

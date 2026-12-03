@@ -16,6 +16,10 @@ from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+import owner_auth_v1
+import re
+import urllib.parse
+
 VERSION = "0.1.0"
 OPENAI_URL = "https://api.openai.com/v1/responses"
 OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
@@ -46,8 +50,8 @@ def json_bytes(payload: dict[str, Any]) -> bytes:
 
 
 def client_key(headers: Any, peer_ip: str) -> str:
-    forwarded = (headers.get("X-Forwarded-For") or "").split(",", 1)[0].strip()
-    return forwarded or peer_ip
+    # No verified reverse-proxy trust policy: use the transport peer only.
+    return peer_ip
 
 
 def rate_allowed(key: str, now: float | None = None) -> bool:
@@ -175,6 +179,141 @@ def call_openai(message: str, attachments: list[dict[str, Any]]) -> tuple[str, s
     return text, model
 
 
+
+class ExternalDenied(ValueError):
+    def __init__(self, status, code):
+        self.status, self.code = status, code
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+def _external_json(req):
+    # Fixed endpoints only, no redirect carrying a credential or query elsewhere.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    with opener.open(req, timeout=15) as response:
+        raw = response.read(1048577)
+    if len(raw) > 1048576:
+        raise RuntimeError("UPSTREAM_RESPONSE_TOO_LARGE")
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+    return value
+
+def _external_config(provider):
+    prefix = {"gemini": "GEMINI", "anthropic": "ANTHROPIC", "deepseek": "DEEPSEEK"}.get(provider)
+    if prefix is None:
+        return None
+    allowed = set(os.getenv("OMEGA_EXTERNAL_PROVIDERS", "").split(","))
+    key = os.getenv(prefix + "_API_KEY", "").strip()
+    model = os.getenv(prefix + "_MODEL", "").strip()
+    if provider not in allowed or not key or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", model):
+        return None
+    return key, model
+
+def _local_config():
+    if os.getenv("OMEGA_LOCAL_ENABLED") != "true":
+        return None
+    model = os.getenv("OMEGA_LOCAL_MODEL", "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}(?::[A-Za-z0-9][A-Za-z0-9_.-]{0,31})?", model):
+        return None
+    # Do not select known cloud-tagged model names through a local-only route.
+    if re.search(r"(?:^|[-:.])cloud(?:$|[-:.])", model, re.IGNORECASE):
+        return None
+    return model
+
+def _owner_local(message, attachments, model):
+    if attachments:
+        raise ExternalDenied(400, "LOCAL_ATTACHMENTS_DENIED")
+    if model is None:
+        raise ExternalDenied(503, "LOCAL_MODEL_NOT_CONFIGURED")
+    body = {"model":model,"stream":False,
+            "messages":[{"role":"user","content":message}],
+            "options":{"num_predict":1024}}
+    req = urllib.request.Request("http://127.0.0.1:11434/api/chat",
+              data=json_bytes(body), method="POST",
+              headers={"Content-Type":"application/json"})
+    data = _external_json(req)
+    answer = data["message"]["content"]
+    if data.get("done") is not True or not isinstance(answer,str) or not answer.strip():
+        raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+    return {"provider":"local","model":model,"text":answer.strip()}
+
+def _owner_external(payload, message, attachments):
+    provider = payload.get("provider")
+    local = _local_config()
+    if provider == "local" or (provider == "auto" and local is not None):
+        # A selected local request never falls back to a remote service.
+        return _owner_local(message, attachments, local)
+    if provider not in ("gemini", "anthropic", "deepseek", "auto", "research"):
+        raise ExternalDenied(409, "PROVIDER_DENIED")
+    if payload.get("allow_external") is not True:
+        raise ExternalDenied(403, "EXTERNAL_CONSENT_REQUIRED")
+    if attachments:
+        raise ExternalDenied(400, "EXTERNAL_ATTACHMENTS_DENIED")
+    if provider == "research":
+        if payload.get("public_query") is not True:
+            raise ExternalDenied(403, "PUBLIC_QUERY_REQUIRED")
+        if os.getenv("OMEGA_PUBLIC_RESEARCH_ENABLED") != "true":
+            raise ExternalDenied(503, "RESEARCH_NOT_CONFIGURED")
+        if len(message) > 300:
+            raise ExternalDenied(400, "QUERY_TOO_LONG")
+        params = urllib.parse.urlencode({"action":"query","list":"search","srsearch":message,
+                    "srlimit":5,"srprop":"","format":"json","formatversion":2})
+        req = urllib.request.Request("https://en.wikipedia.org/w/api.php?" + params,
+                  headers={"User-Agent":"OMEGA-Candidate/1.0 (public encyclopedia search)"})
+        data = _external_json(req)
+        rows = data["query"]["search"]
+        if not isinstance(rows, list):
+            raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+        sources = []
+        for row in rows[:5]:
+            page = row["pageid"]
+            title = row["title"]
+            if type(page) is not int or page <= 0 or not isinstance(title,str) or not title.strip():
+                raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+            sources.append({"title":title[:300],"url":"https://en.wikipedia.org/?curid=" + str(page)})
+        return {"provider":"research","sources":sources,"source_scope":"public_search_results",
+                "text":"Kaynak araması tamamlandı. Sonuçlar bağımsız doğrulanmış bilgi değildir."}
+    if provider == "auto":
+        # Select before sending; never send the same message to another provider on error.
+        order = os.getenv("OMEGA_AUTO_ORDER", "").split(",")
+        provider = next((p for p in order if _external_config(p)), None)
+    cfg = _external_config(provider)
+    if cfg is None:
+        raise ExternalDenied(503, "PROVIDER_NOT_CONFIGURED")
+    key, model = cfg
+    if provider == "gemini":
+        url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+        headers = {"x-goog-api-key":key}
+        body = {"contents":[{"parts":[{"text":message}]}],
+                "generationConfig":{"maxOutputTokens":1024}}
+    elif provider == "deepseek":
+        url = "https://api.deepseek.com/chat/completions"
+        headers = {"Authorization": "Bearer " + key}
+        body = {"model": model, "max_tokens": 1024, "stream": False,
+                "messages": [{"role": "user", "content": message}]}
+    else:
+        url = "https://api.anthropic.com/v1/messages"
+        headers = {"x-api-key":key,"anthropic-version":"2026-10-21"}
+        body = {"model":model,"max_tokens":1024,"messages":[{"role":"user","content":message}]}
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                  headers={**headers,"Content-Type":"application/json"})
+    data = _external_json(req)
+    if provider == "gemini":
+        parts = data["candidates"][0]["content"]["parts"]
+        chunks = [p["text"] for p in parts if isinstance(p.get("text"),str) and not p.get("thought")]
+    elif provider == "deepseek":
+        # Never return reasoning_content or upstream diagnostics to the caller.
+        content = data["choices"][0]["message"].get("content")
+        chunks = [content] if isinstance(content, str) else []
+    else:
+        chunks = [p["text"] for p in data["content"] if p.get("type") == "text" and isinstance(p.get("text"),str)]
+    answer = "\n".join(chunks).strip()
+    if not answer:
+        raise RuntimeError("UPSTREAM_EMPTY_RESPONSE")
+    return {"provider":provider,"model":model,"text":answer}
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "MEHMET-AI-Backend/" + VERSION
 
@@ -209,8 +348,108 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("JSON_OBJECT_REQUIRED")
         return value
 
+    def _owner_chat_v1(self, request_id: str) -> None:
+        """Private, dual-signed Owner -> backend contract; no implicit enrollment."""
+        if self.path != owner_auth_v1.PATH or self.headers.get("Transfer-Encoding") is not None or len(self.headers.get_all("Content-Length", [])) != 1:
+            self._send(400, {"error": "INVALID_REQUEST_FRAMING", "request_id": request_id}, request_id)
+            return
+        try:
+            self.connection.settimeout(10)
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_BODY_BYTES:
+                self._send(413, {"error": "BODY_SIZE_DENIED", "request_id": request_id}, request_id)
+                return
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                self._send(400, {"error": "INVALID_BODY", "request_id": request_id}, request_id)
+                return
+        except (TypeError, ValueError, TimeoutError):
+            self._send(400, {"error": "INVALID_BODY", "request_id": request_id}, request_id)
+            return
+
+        authorized, error = owner_auth_v1.authorize(self.headers, raw, method=self.command, path=self.path)
+        if not authorized:
+            code = 503 if error in {"OWNER_IDENTITY_NOT_PROVISIONED", "OWNER_AUTH_STORE_UNAVAILABLE"} else 403
+            self._send(code, {"error": error, "request_id": request_id}, request_id)
+            return
+        if not rate_allowed("owner:" + self.headers.get("X-Omega-Device-Id", "")):
+            self._send(429, {"error": "RATE_LIMITED", "request_id": request_id}, request_id)
+            return
+        try:
+            payload = json.loads(raw)
+        except (UnicodeDecodeError, ValueError):
+            payload = None
+        if not isinstance(payload, dict):
+            self._send(400, {"error": "INVALID_JSON", "request_id": request_id}, request_id)
+            return
+        message = payload.get("message")
+        if not isinstance(message, str) or not 0 < len(message.strip()) <= MAX_MESSAGE_CHARS:
+            self._send(400, {"error": "MESSAGE_DENIED", "request_id": request_id}, request_id)
+            return
+        attachments = payload.get("attachments", [])
+        if not isinstance(attachments, list):
+            self._send(400, {"error": "ATTACHMENTS_DENIED", "request_id": request_id}, request_id)
+            return
+        if payload.get("provider", "openai") != "openai":
+            try:
+                result = _owner_external(payload, message.strip(), attachments)
+            except ExternalDenied as exc:
+                self._send(exc.status, {"error":exc.code,"request_id":request_id}, request_id)
+                return
+            except Exception:
+                self._send(502, {"error":"UPSTREAM_PROVIDER_ERROR","request_id":request_id}, request_id)
+                return
+            self._send(200, {**result,"request_id":request_id,"contract":"OMEGA-OWNER-API-V1"}, request_id)
+            return
+        if not configured():
+            self._send(503, {"error": "PROVIDER_NOT_CONFIGURED", "request_id": request_id}, request_id)
+            return
+        try:
+            text, model = call_openai(message.strip(), attachments)
+        except urllib.error.HTTPError as exc:
+            self._send(502, {"error": "UPSTREAM_PROVIDER_ERROR", "upstream_status": exc.code, "request_id": request_id}, request_id)
+            return
+        except (urllib.error.URLError, TimeoutError):
+            self._send(504, {"error": "UPSTREAM_TIMEOUT", "request_id": request_id}, request_id)
+            return
+        except Exception as exc:
+            print(f"OWNER_PROVIDER_ERROR request_id={request_id} code=UPSTREAM_PROVIDER_ERROR", flush=True)
+            self._send(502, {"error": "UPSTREAM_PROVIDER_ERROR", "request_id": request_id}, request_id)
+            return
+        self._send(200, {"text": text, "model": model, "provider": "openai",
+                         "request_id": request_id, "contract": "OMEGA-OWNER-API-V1"}, request_id)
+
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
+        if path == "/omega-console":
+            # Local operator view only; never expose it through a public proxy.
+            host = self.headers.get("Host", "")
+            allowed_hosts = {"127.0.0.1:" + str(self.server.server_port),
+                             "localhost:" + str(self.server.server_port)}
+            if (self.path != path or self.client_address[0] != "127.0.0.1"
+                    or len(self.headers.get_all("Host", [])) != 1
+                    or host not in allowed_hosts
+                    or self.headers.get("Forwarded") is not None
+                    or self.headers.get("X-Forwarded-For") is not None):
+                self._send(403, {"error": "LOCAL_CONSOLE_ONLY"})
+                return
+            try:
+                import web_console
+                page = web_console.render(self.server.server_port, self)
+                csp = web_console.content_policy(page)
+            except Exception:
+                self._send(503, {"error": "CONSOLE_EVIDENCE_UNAVAILABLE"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", csp)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
         if path == "/api/health":
             self._send(
                 200,
@@ -298,6 +537,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         request_id = str(uuid.uuid4())
 
+        if path == owner_auth_v1.PATH:
+            self._owner_chat_v1(request_id)
+            return
+
         if path == "/api/research":
             self._send(
                 501,
@@ -370,7 +613,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(413, {"error": "MESSAGE_TOO_LARGE", "request_id": request_id}, request_id)
             return
 
-        attachments = body.get("attachments") or []
+        attachments = body.get("attachments", [])
+        if attachments is None:
+            attachments = []
         if not isinstance(attachments, list):
             self._send(400, {"error": "ATTACHMENTS_MUST_BE_ARRAY", "request_id": request_id}, request_id)
             return
@@ -394,9 +639,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(504, {"error": "UPSTREAM_TIMEOUT", "request_id": request_id}, request_id)
             return
         except Exception as exc:
-            code = str(exc)
-            print(f"CHAT_ERROR request_id={request_id} code={code}", flush=True)
-            self._send(502, {"error": code, "request_id": request_id}, request_id)
+            # Exception text may contain provider or credential details.
+            print(f"CHAT_ERROR request_id={request_id} code=UPSTREAM_PROVIDER_ERROR", flush=True)
+            self._send(502, {"error": "UPSTREAM_PROVIDER_ERROR", "request_id": request_id}, request_id)
             return
 
         self._send(
