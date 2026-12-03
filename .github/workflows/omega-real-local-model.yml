@@ -24,12 +24,6 @@ jobs:
         env:
           HF_HUB_DISABLE_TELEMETRY: '1'
         run: timeout 240s node proof.mjs
-      - name: Build browser runtime
-        run: node build.mjs
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-      - name: Verify browser model chat
-        run: timeout 360s node browser-proof.mjs
       - name: Verify evidence
         run: cd evidence && sha256sum -c SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -38,3 +32,9 @@ jobs:
           path: local-model/evidence/
           if-no-files-found: error
           retention-days: 7
+      - name: Build browser runtime
+        run: node build.mjs
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Verify browser model chat
+        run: timeout 360s node browser-proof.mjs
