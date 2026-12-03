@@ -2,8 +2,6 @@
 """Offline, read-only status report. Configuration is not connectivity evidence."""
 import argparse
 import html
-import json
-import os
 import sys
 from pathlib import Path
 from omega_acceptance_gate import evaluate, _bounded_json_file
@@ -14,14 +12,7 @@ import server
 
 def render():
     result = evaluate(_bounded_json_file(ROOT / "evidence/omega-100-acceptance.json"), ROOT)
-    states = [
-        ("OpenAI", server.configured()),
-        ("Gemini", server._external_config("gemini") is not None),
-        ("Claude", server._external_config("anthropic") is not None),
-        ("DeepSeek", server._external_config("deepseek") is not None),
-        ("Yerel LLM (Ollama)", server._local_config() is not None),
-        ("Açık kaynak araması", os.getenv("OMEGA_PUBLIC_RESEARCH_ENABLED") == "true"),
-    ]
+    states = [(entry["name"], entry["configured"]) for entry in server.connector_status()]
     rows = "".join("<tr><td>"+html.escape(name)+"</td><td>"+("Yapılandırılmış" if enabled else "Kapalı veya eksik")+"</td><td>Canlı doğrulama yapılmadı</td></tr>" for name,enabled in states)
     findings = "".join("<tr><td>"+html.escape(row["id"])+"</td><td>"+("Doğrulandı" if row["verdict"]=="VERIFIED" else "Kabul bekliyor")+"</td></tr>" for row in result["findings"])
     return """<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>OMEGA · Denetim Paneli</title>
