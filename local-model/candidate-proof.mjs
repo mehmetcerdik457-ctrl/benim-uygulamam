@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {model,revision,dtype,prepareCandidateAssets} from './candidate-assets.mjs';
 import {advisoryMessages,scoreAnswer} from './bilingual-quality.mjs';
+import {beginCpuMeasurement,cpuRuntimeProfile} from './runtime-profile.mjs';
 const sourceDir=process.env.OMEGA_CANDIDATE_ASSET_DIR;
 if(!sourceDir&&process.env.OMEGA_CANDIDATE_DOWNLOAD!=='1'){
  throw Error('Set OMEGA_CANDIDATE_ASSET_DIR or explicitly consent with OMEGA_CANDIDATE_DOWNLOAD=1');
@@ -74,6 +75,7 @@ class FirstLogitsClock extends LogitsProcessor {
  }
 }
 async function benchmark(strategy,cases=fixtures){
+const measure=beginCpuMeasurement();
 const benchmarkCases=[];
 for(const fixture of cases){
  const messages=strategy==='baseline'?[{role:'user',content:fixture.prompt}]:advisoryMessages(fixture.language,fixture.prompt);
@@ -93,17 +95,22 @@ for(const fixture of cases){
  assert.ok(Number.isFinite(elapsedMs)&&elapsedMs>0);
  benchmarkCases.push({...fixture,answer,correct:exactAnswer(answer,fixture.expected),strictCorrect:scoreAnswer(answer,fixture.expected,{caseSensitive:fixture.id.endsWith('-format')}),generatedTokens:generated.length,elapsedMs:Math.round(elapsedMs*100)/100,firstLogitsMs:Math.round(clock.firstMs*100)/100,tokensPerSecond:Math.round(generated.length*100000/elapsedMs)/100});
 }
-return benchmarkCases;
+return {cases:benchmarkCases,resources:measure()};
 }
 
- const zeroShot=await benchmark('baseline'),fewShot=await benchmark('few_shot');
- const holdoutFewShot=await benchmark('few_shot',holdout),holdoutInstructed=await benchmark('instructed_few_shot',holdout);
+ const hardware=cpuRuntimeProfile();
+ const {cases:zeroShot,resources:zeroShotResources}=await benchmark('baseline');
+ const {cases:fewShot,resources:fewShotResources}=await benchmark('few_shot');
+ const {cases:holdoutFewShot,resources:holdoutFewShotResources}=await benchmark('few_shot',holdout);
+ const {cases:holdoutInstructed,resources:holdoutInstructedResources}=await benchmark('instructed_few_shot',holdout);
  const summarize=cases=>Object.fromEntries(['en','tr'].map(language=>{
   const subset=cases.filter(x=>x.language===language);assert.ok(subset.length>0);
   return [language,{total:subset.length,legacyCorrect:subset.filter(x=>x.correct).length,strictCorrect:subset.filter(x=>x.strictCorrect).length}];
  }));
  const evidence={schema:'omega.candidate-model.v1',model,revision,dtype,upstream:'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct',upstreamLicense:'Apache-2.0',runtime:'CPU',assets,zeroShot:summarize(zeroShot),fewShot:summarize(fewShot),zeroShotCases:zeroShot,fewShotCases:fewShot,holdoutFewShot:summarize(holdoutFewShot),holdoutInstructed:summarize(holdoutInstructed),holdoutFewShotCases:holdoutFewShot,holdoutInstructedCases:holdoutInstructed,holdoutNote:'16 new frozen bilingual prompts disjoint from examples and original eight; no production claim',peakProcessRssKiB:process.resourceUsage().maxRSS,firstTokenMetric:'first-logits latency proxy, not streamed TTFT',gpuVramBytes:null,providerApiCalls:0,productionQualityVerified:false};
  evidence.assetAcquisition=sourceDir?'verified-local-copy':'verified-public-download';
+ evidence.hardware=hardware;
+ evidence.strategyResources={zeroShot:zeroShotResources,fewShot:fewShotResources,holdoutFewShot:holdoutFewShotResources,holdoutInstructed:holdoutInstructedResources};
  await mkdir('candidate-evidence',{recursive:true});
  const payload=JSON.stringify(evidence,null,2)+'\n';
  await writeFile('candidate-evidence/qwen.json',payload);

@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'local-model/candidate-*.mjs'
+      - 'local-model/runtime-profile*.mjs'
       - '.github/workflows/omega-qwen-candidate.yml'
   workflow_dispatch:
 permissions:
@@ -18,8 +19,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Asset integrity contracts
-        run: node --test candidate-assets.test.mjs bilingual-quality.test.mjs
+      - name: Asset integrity and CPU profile contracts
+        run: node --test candidate-assets.test.mjs bilingual-quality.test.mjs runtime-profile.test.mjs
       - name: Install pinned runtime
         run: npm install --ignore-scripts --no-audit --no-fund
       - name: Compare real offline model answers
