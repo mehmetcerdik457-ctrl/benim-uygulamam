@@ -145,7 +145,7 @@
     {
       "id": "OMEGA-029",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Isolated synthetic PG18 backup/empty restore, dump digest, restored rows and ACL plus signed API evidence in PR #146, run 47143138840 at c86ff9466; real authorized environment, key recovery and independent receipt remain missing."
     },
     {
       "id": "OMEGA-030",
@@ -465,7 +465,7 @@
     {
       "id": "OMEGA-093",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "PR #146 isolated PG18 backup/restore and restored signed API CI run 47143138840 at c86ff9466; full migration and downgrade/rollback matrix, production-equivalent evidence and independent receipt remain missing."
     },
     {
       "id": "OMEGA-094",
@@ -500,7 +500,7 @@
     {
       "id": "OMEGA-100",
       "status": "BLOCKED",
-      "reason": "All 100 original source fingerprints match. Latest KRAL 1.0.12 candidate CI 46560630896 is debug/unsigned; bilingual model quality 0/8. Independent signatures, real deployment, physical device and rollback acceptance remain unverified."
+      "reason": "All 100 original source fingerprints match. Latest KRAL 1.0.12 candidate CI 46560630896 is debug/unsigned; bilingual model quality 0/8. Independent signatures, real deployment, physical device and rollback acceptance remain unverified. Isolated PG18 backup/restore and signed restored API evidence recorded in run 47143138840; not a production restore."
     }
   ],
   "implementation_test_evidence": [
@@ -605,6 +605,13 @@
       "aab_sha256": "0e9568f861be100009a72784369cdf367785b662b7fbfb1b84c3b65581942451",
       "artifact_zip_sha256": "f460ab841940988ed7a7f073d5df351be2d29bab04fb0dec1b82755bc79798f1",
       "scope": "Version 1.0.10 versionCode 11 only; historical owner certificate pin and signed APK/AAB verified. Robolectric skipped on HTTP 429; no physical device, upgrade or Play validation. Not evidence of signing version 1.0.12."
+    },
+    {
+      "suite": "Isolated PostgreSQL 18 backup/restore and restored signed API",
+      "run_id": "47143138840",
+      "commit": "c86ff9466f127a2b77da0674bd3596c360460734",
+      "result": "ISOLATED_SYNTHETIC_RESTORE_AND_SIGNED_API_PASS",
+      "scope": "PR #146; job 144383807671 success; two disposable isolated PostgreSQL clusters, synthetic data, empty destination, row comparison, source/target ACL, signed API and replay/admin denial checks. Dump SHA256 4b60eabf3ef70acb31700cdf86694c20e7971abc1b9582da903df7320d578858 observed in job log. Correct scope OMEGA-029, OMEGA-093, partial OMEGA-100; not UI requirements 071/075. No production DB, recovery keys, owner device or independent acceptance."
     }
   ]
 }
