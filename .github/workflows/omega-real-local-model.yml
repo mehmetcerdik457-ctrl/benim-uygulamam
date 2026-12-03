@@ -28,6 +28,8 @@ jobs:
         run: node build.mjs
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+      - name: Verify local chat locale and consent
+        run: timeout 45s node locale-proof.mjs
       - name: Verify browser model chat
         run: timeout 360s node browser-proof.mjs
       - name: Verify evidence
