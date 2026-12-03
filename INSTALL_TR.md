@@ -63,3 +63,6 @@ Bu prova Git geçmişi bulunan çalışma ağacında çalışır.
 
 Seçilmiş Markdown, JSON ve metin dosyalarında yerel arama ve satır kaynakları
 için [belge dizini komutlarına](backend/README.md) bakın.
+
+Bağlantı durumlarını ve istek sınırlarını
+[yerel sağlayıcı kaydı](docs/OMEGA_LOCAL_CONNECTORS_TR.md) açıklar.

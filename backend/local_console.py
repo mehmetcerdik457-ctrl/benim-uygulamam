@@ -92,6 +92,12 @@ def check(path, verify):
         if (status != 200 or b"OMEGA Kontrol Merkezi" not in page
                 or "connect-src 'self'" not in headers.get("Content-Security-Policy", "")):
             raise ValueError("Türkçe konsol veya içerik güvenliği politikası doğrulanamadı")
+        status, _, body = request_http(port, "GET", "/api/local/connectors")
+        registry = json.loads(body)
+        if (status != 200 or registry.get("schema") != "omega.connectors.v1"
+                or not registry.get("providers")
+                or any(p["configured"] or p["observation"] != "UNTESTED" for p in registry["providers"])):
+            raise ValueError("Çevrimdışı bağlantı kaydı doğrulanamadı")
         for route, error in (("/api/chat", "PROVIDER_NOT_CONFIGURED"),
                              ("/api/v1/owner/chat", "OWNER_IDENTITY_NOT_PROVISIONED")):
             status, _, body = request_http(port, "POST", route, b'{"message":"test"}')

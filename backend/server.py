@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import owner_auth_v1
-import re
+import provider_registry
 import urllib.parse
 
 VERSION = "0.1.0"
@@ -33,16 +33,18 @@ ALLOWED_MODELS = tuple(
     if x.strip()
 )
 MAX_BODY_BYTES = int(os.getenv("MAX_BODY_BYTES", "65536"))
+MAX_UPSTREAM_BYTES = 1024 * 1024
 MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "32000"))
 MAX_OUTPUT_TOKENS = int(os.getenv("MAX_OUTPUT_TOKENS", "2048"))
 UPSTREAM_TIMEOUT_SECONDS = float(os.getenv("UPSTREAM_TIMEOUT_SECONDS", "45"))
 RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "20"))
 
 _rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+_provider_registry = provider_registry.ProviderRegistry()
 
 
 def configured() -> bool:
-    return bool(os.getenv("OPENAI_API_KEY", "").strip())
+    return bool(provider_registry.openai_key())
 
 
 def json_bytes(payload: dict[str, Any]) -> bytes:
@@ -111,9 +113,19 @@ def build_input(message: str, attachments: list[dict[str, Any]]) -> str:
 
 
 
+def _read_provider_object(response):
+    raw = response.read(MAX_UPSTREAM_BYTES + 1)
+    if len(raw) > MAX_UPSTREAM_BYTES:
+        raise RuntimeError("UPSTREAM_RESPONSE_TOO_LARGE")
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+    return value
+
+
 def fetch_openai_model_ids() -> set[str]:
     """Fetch the account-visible model IDs from OpenAI; never expose provider response bodies."""
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    api_key = provider_registry.openai_key()
     if not api_key:
         raise RuntimeError("PROVIDER_NOT_CONFIGURED")
 
@@ -126,9 +138,9 @@ def fetch_openai_model_ids() -> set[str]:
         },
     )
     with urllib.request.urlopen(req, timeout=min(UPSTREAM_TIMEOUT_SECONDS, 10.0)) as response:
-        payload = json.loads(response.read())
+        payload = _read_provider_object(response)
 
-    rows = payload.get("data") if isinstance(payload, dict) else None
+    rows = payload.get("data")
     if not isinstance(rows, list):
         raise ValueError("INVALID_MODEL_LIST_RESPONSE")
     return {
@@ -139,7 +151,7 @@ def fetch_openai_model_ids() -> set[str]:
 
 
 def call_openai(message: str, attachments: list[dict[str, Any]]) -> tuple[str, str]:
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    api_key = provider_registry.openai_key()
     if not api_key:
         raise RuntimeError("PROVIDER_NOT_CONFIGURED")
 
@@ -171,8 +183,7 @@ def call_openai(message: str, attachments: list[dict[str, Any]]) -> tuple[str, s
         },
     )
     with urllib.request.urlopen(req, timeout=UPSTREAM_TIMEOUT_SECONDS) as response:
-        raw = response.read()
-    data = json.loads(raw)
+        data = _read_provider_object(response)
     text = extract_response_text(data)
     if not text:
         raise RuntimeError("EMPTY_PROVIDER_RESPONSE")
@@ -192,35 +203,15 @@ def _external_json(req):
     # Fixed endpoints only, no redirect carrying a credential or query elsewhere.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     with opener.open(req, timeout=15) as response:
-        raw = response.read(1048577)
-    if len(raw) > 1048576:
-        raise RuntimeError("UPSTREAM_RESPONSE_TOO_LARGE")
-    value = json.loads(raw)
-    if not isinstance(value, dict):
-        raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
-    return value
+        return _read_provider_object(response)
 
-def _external_config(provider):
-    prefix = {"gemini": "GEMINI", "anthropic": "ANTHROPIC", "deepseek": "DEEPSEEK"}.get(provider)
-    if prefix is None:
-        return None
-    allowed = set(os.getenv("OMEGA_EXTERNAL_PROVIDERS", "").split(","))
-    key = os.getenv(prefix + "_API_KEY", "").strip()
-    model = os.getenv(prefix + "_MODEL", "").strip()
-    if provider not in allowed or not key or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", model):
-        return None
-    return key, model
+def _openai_config():
+    return provider_registry.openai_key(), DEFAULT_MODEL, ALLOWED_MODELS
 
-def _local_config():
-    if os.getenv("OMEGA_LOCAL_ENABLED") != "true":
-        return None
-    model = os.getenv("OMEGA_LOCAL_MODEL", "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}(?::[A-Za-z0-9][A-Za-z0-9_.-]{0,31})?", model):
-        return None
-    # Do not select known cloud-tagged model names through a local-only route.
-    if re.search(r"(?:^|[-:.])cloud(?:$|[-:.])", model, re.IGNORECASE):
-        return None
-    return model
+
+def connector_status():
+    return _provider_registry.describe(openai_model=DEFAULT_MODEL, openai_allowlist=ALLOWED_MODELS)
+
 
 def _owner_local(message, attachments, model):
     if attachments:
@@ -233,19 +224,20 @@ def _owner_local(message, attachments, model):
     req = urllib.request.Request("http://127.0.0.1:11434/api/chat",
               data=json_bytes(body), method="POST",
               headers={"Content-Type":"application/json"})
-    data = _external_json(req)
-    answer = data["message"]["content"]
-    if data.get("done") is not True or not isinstance(answer,str) or not answer.strip():
-        raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+    with _provider_registry.request("local", (model,), "chat"):
+        data = _external_json(req)
+        answer = data["message"]["content"]
+        if data.get("done") is not True or not isinstance(answer,str) or not answer.strip():
+            raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
     return {"provider":"local","model":model,"text":answer.strip()}
 
 def _owner_external(payload, message, attachments):
     provider = payload.get("provider")
-    local = _local_config()
+    local = provider_registry.local_model()
     if provider == "local" or (provider == "auto" and local is not None):
         # A selected local request never falls back to a remote service.
         return _owner_local(message, attachments, local)
-    if provider not in ("gemini", "anthropic", "deepseek", "auto", "research"):
+    if not isinstance(provider, str) or (provider not in provider_registry.SIGNED_MODELS and provider not in ("auto", "research")):
         raise ExternalDenied(409, "PROVIDER_DENIED")
     if payload.get("allow_external") is not True:
         raise ExternalDenied(403, "EXTERNAL_CONSENT_REQUIRED")
@@ -254,7 +246,7 @@ def _owner_external(payload, message, attachments):
     if provider == "research":
         if payload.get("public_query") is not True:
             raise ExternalDenied(403, "PUBLIC_QUERY_REQUIRED")
-        if os.getenv("OMEGA_PUBLIC_RESEARCH_ENABLED") != "true":
+        if not provider_registry.research_enabled():
             raise ExternalDenied(503, "RESEARCH_NOT_CONFIGURED")
         if len(message) > 300:
             raise ExternalDenied(400, "QUERY_TOO_LONG")
@@ -262,24 +254,25 @@ def _owner_external(payload, message, attachments):
                     "srlimit":5,"srprop":"","format":"json","formatversion":2})
         req = urllib.request.Request("https://en.wikipedia.org/w/api.php?" + params,
                   headers={"User-Agent":"OMEGA-Candidate/1.0 (public encyclopedia search)"})
-        data = _external_json(req)
-        rows = data["query"]["search"]
-        if not isinstance(rows, list):
-            raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
-        sources = []
-        for row in rows[:5]:
-            page = row["pageid"]
-            title = row["title"]
-            if type(page) is not int or page <= 0 or not isinstance(title,str) or not title.strip():
+        with _provider_registry.request("research", (), "search"):
+            data = _external_json(req)
+            rows = data["query"]["search"]
+            if not isinstance(rows, list):
                 raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
-            sources.append({"title":title[:300],"url":"https://en.wikipedia.org/?curid=" + str(page)})
+            sources = []
+            for row in rows[:5]:
+                page = row["pageid"]
+                title = row["title"]
+                if type(page) is not int or page <= 0 or not isinstance(title,str) or not title.strip():
+                    raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+                sources.append({"title":title[:300],"url":"https://en.wikipedia.org/?curid=" + str(page)})
         return {"provider":"research","sources":sources,"source_scope":"public_search_results",
                 "text":"Kaynak araması tamamlandı. Sonuçlar bağımsız doğrulanmış bilgi değildir."}
     if provider == "auto":
         # Select before sending; never send the same message to another provider on error.
-        order = os.getenv("OMEGA_AUTO_ORDER", "").split(",")
-        provider = next((p for p in order if _external_config(p)), None)
-    cfg = _external_config(provider)
+        provider, cfg = provider_registry.select_external()
+    else:
+        cfg = provider_registry.external_config(provider)
     if cfg is None:
         raise ExternalDenied(503, "PROVIDER_NOT_CONFIGURED")
     key, model = cfg
@@ -299,19 +292,20 @@ def _owner_external(payload, message, attachments):
         body = {"model":model,"max_tokens":1024,"messages":[{"role":"user","content":message}]}
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                   headers={**headers,"Content-Type":"application/json"})
-    data = _external_json(req)
-    if provider == "gemini":
-        parts = data["candidates"][0]["content"]["parts"]
-        chunks = [p["text"] for p in parts if isinstance(p.get("text"),str) and not p.get("thought")]
-    elif provider == "deepseek":
-        # Never return reasoning_content or upstream diagnostics to the caller.
-        content = data["choices"][0]["message"].get("content")
-        chunks = [content] if isinstance(content, str) else []
-    else:
-        chunks = [p["text"] for p in data["content"] if p.get("type") == "text" and isinstance(p.get("text"),str)]
-    answer = "\n".join(chunks).strip()
-    if not answer:
-        raise RuntimeError("UPSTREAM_EMPTY_RESPONSE")
+    with _provider_registry.request(provider, cfg, "chat"):
+        data = _external_json(req)
+        if provider == "gemini":
+            parts = data["candidates"][0]["content"]["parts"]
+            chunks = [p["text"] for p in parts if isinstance(p.get("text"),str) and not p.get("thought")]
+        elif provider == "deepseek":
+            # Never return reasoning_content or upstream diagnostics to the caller.
+            content = data["choices"][0]["message"].get("content")
+            chunks = [content] if isinstance(content, str) else []
+        else:
+            chunks = [p["text"] for p in data["content"] if p.get("type") == "text" and isinstance(p.get("text"),str)]
+        answer = "\n".join(chunks).strip()
+        if not answer:
+            raise RuntimeError("UPSTREAM_EMPTY_RESPONSE")
     return {"provider":provider,"model":model,"text":answer}
 
 class Handler(BaseHTTPRequestHandler):
@@ -396,6 +390,9 @@ class Handler(BaseHTTPRequestHandler):
             except ExternalDenied as exc:
                 self._send(exc.status, {"error":exc.code,"request_id":request_id}, request_id)
                 return
+            except provider_registry.ProviderBusy:
+                self._send(429, {"error": "PROVIDER_BUSY", "request_id": request_id}, request_id)
+                return
             except Exception:
                 self._send(502, {"error":"UPSTREAM_PROVIDER_ERROR","request_id":request_id}, request_id)
                 return
@@ -405,7 +402,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send(503, {"error": "PROVIDER_NOT_CONFIGURED", "request_id": request_id}, request_id)
             return
         try:
-            text, model = call_openai(message.strip(), attachments)
+            with _provider_registry.request("openai", _openai_config(), "chat"):
+                text, model = call_openai(message.strip(), attachments)
+        except provider_registry.ProviderBusy:
+            self._send(429, {"error": "PROVIDER_BUSY", "request_id": request_id}, request_id)
+            return
         except urllib.error.HTTPError as exc:
             self._send(502, {"error": "UPSTREAM_PROVIDER_ERROR", "upstream_status": exc.code, "request_id": request_id}, request_id)
             return
@@ -419,18 +420,26 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"text": text, "model": model, "provider": "openai",
                          "request_id": request_id, "contract": "OMEGA-OWNER-API-V1"}, request_id)
 
+    def _local_operator_request(self, path):
+        allowed_hosts = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
+        forwarded = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Port",
+                     "X-Forwarded-Proto", "X-Real-IP", "Via")
+        hosts = self.headers.get_all("Host", [])
+        return (self.path == path and self.client_address[0] == "127.0.0.1"
+                and len(hosts) == 1 and hosts[0] in allowed_hosts
+                and all(name not in self.headers for name in forwarded))
+
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
+        if path == "/api/local/connectors":
+            if not self._local_operator_request(path):
+                self._send(403, {"error": "LOCAL_CONSOLE_ONLY"})
+                return
+            self._send(200, {"schema": "omega.connectors.v1", "providers": connector_status()})
+            return
         if path == "/omega-console":
             # Local operator view only; never expose it through a public proxy.
-            host = self.headers.get("Host", "")
-            allowed_hosts = {"127.0.0.1:" + str(self.server.server_port),
-                             "localhost:" + str(self.server.server_port)}
-            if (self.path != path or self.client_address[0] != "127.0.0.1"
-                    or len(self.headers.get_all("Host", [])) != 1
-                    or host not in allowed_hosts
-                    or self.headers.get("Forwarded") is not None
-                    or self.headers.get("X-Forwarded-For") is not None):
+            if not self._local_operator_request(path):
                 self._send(403, {"error": "LOCAL_CONSOLE_ONLY"})
                 return
             try:
@@ -484,7 +493,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(503, {"error": "PROVIDER_NOT_CONFIGURED"})
                 return
             try:
-                live_ids = fetch_openai_model_ids()
+                with _provider_registry.request("openai", _openai_config(), "models"):
+                    live_ids = fetch_openai_model_ids()
+            except provider_registry.ProviderBusy:
+                self._send(429, {"error": "PROVIDER_BUSY"})
+                return
             except urllib.error.HTTPError as exc:
                 self._send(502, {"error": "MODEL_LIST_UPSTREAM_ERROR", "upstream_status": exc.code})
                 return
@@ -621,7 +634,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            reply, model = call_openai(message, attachments)
+            with _provider_registry.request("openai", _openai_config(), "chat"):
+                reply, model = call_openai(message, attachments)
+        except provider_registry.ProviderBusy:
+            self._send(429, {"error": "PROVIDER_BUSY", "request_id": request_id}, request_id)
+            return
         except urllib.error.HTTPError as exc:
             print(f"UPSTREAM_HTTP_ERROR request_id={request_id} status={exc.code}", flush=True)
             self._send(

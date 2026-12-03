@@ -78,7 +78,7 @@ def test_fetch_openai_model_ids_uses_authenticated_models_endpoint(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def read(self):
+        def read(self, max_bytes):
             return b'{"data":[{"id":"gpt-5.6-luna"},{"id":"other-model"},{"id":7},{}]}'
 
     def fake_urlopen(request, timeout):
@@ -116,7 +116,7 @@ def test_fetch_openai_model_ids_rejects_invalid_shape(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def read(self):
+        def read(self, max_bytes):
             return b'{"models":[]}'
 
     monkeypatch.setattr(server.urllib.request, "urlopen", lambda *args, **kwargs: FakeResponse())
