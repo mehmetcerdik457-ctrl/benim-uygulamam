@@ -537,14 +537,14 @@
       "scope": "PR 143 merge-ref CI; local Paris answer; zero browser external requests; raw planner/reviewer were non-plans, so no advisory quality or production acceptance"
     },
     {
-      "suite": "KRAL Genesis debug APK build",
+      "suite": "Gpt-asistan legacy debug APK build (not KRAL Genesis)",
       "repository": "mehmetcerdik457-ctrl/Gpt-asistan",
       "run_id": "47068608803",
       "commit": "a5f81975be3be6c13e07f57e923cf6544ccc82d8",
       "result": "ASSEMBLE_DEBUG_PASS",
       "artifact_id": "15701360890",
       "artifact_zip_sha256": "f28c5fb9bdb342e0057349d2cc9f5b0f792e66d9c2bd65e392ca3b79487ec084",
-      "scope": "Debug APK only; no production signing, device acceptance or deployment"
+      "scope": "Legacy com.example.gptasistan debug only, distinct from KRAL Genesis and Cihat. No production signing, device acceptance or deployment"
     },
     {
       "suite": "Bounded two-stage model choice and Chromium regression",
@@ -554,6 +554,16 @@
       "artifact_id": "15712984003",
       "artifact_zip_sha256": "802b532441913c4ffc563a046d7e0bbeaaa99196fd62a5842e213077cf016f32",
       "scope": "PR 143 merge-ref CI; real model generated planner and reviewer choice token 389; policy-owned text expands to two safe steps and review; free-form planning, all five agent roles, independent signatures and production not verified"
+    },
+    {
+      "suite": "KRAL Genesis candidate debug APK, unsigned AAB and emulator API 30/36",
+      "repository": "mehmetcerdik457-ctrl/Gpt-asistan",
+      "run_id": "46134580589",
+      "commit": "452ebd3531d7f169c7d0adb5b9bbdc529d083e59",
+      "result": "CANDIDATE_DEBUG_APK_UNSIGNED_AAB_EMULATOR_PASS",
+      "artifact_id": "15259356179",
+      "artifact_zip_sha256": "4a469cd011ed3362c327640738d7130b2adcb65367b10b20a2c44ca0ee5055dd",
+      "scope": "Separate com.example.gptasistan.genesis candidate; debug APK artifact 15259475868, unsigned AAB artifact 15259356179, emulator API 30/36. No Play upload readiness, release signing, physical device or independent production acceptance."
     }
   ]
 }
