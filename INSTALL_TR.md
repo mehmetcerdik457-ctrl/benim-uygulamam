@@ -66,3 +66,6 @@ için [belge dizini komutlarına](backend/README.md) bakın.
 
 Bağlantı durumlarını ve istek sınırlarını
 [yerel sağlayıcı kaydı](docs/OMEGA_LOCAL_CONNECTORS_TR.md) açıklar.
+
+V34 kaynağıyla çalışan izinli stdio araç oturumu için
+[yerel MCP istemcisi](docs/OMEGA_LOCAL_MCP_TR.md) belgesini kullanın.
