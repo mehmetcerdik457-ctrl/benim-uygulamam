@@ -1,17 +1,29 @@
 import {createServer} from 'node:http';import {readFile} from 'node:fs/promises';import {join} from 'node:path';import {chromium} from 'playwright';import assert from 'node:assert/strict';
+async function requireState(page, expected, pending, timeout) {
+ const statusHandle=await page.waitForFunction(({expected,pending})=>{
+  const value=document.getElementById('status')?.textContent;
+  return typeof value==='string' && (value===expected || value!==pending) ? value : false;
+ },{expected,pending},{timeout});
+ try {
+  const value=await statusHandle.jsonValue();
+  assert.equal(value===expected,true,'Browser UI entered a terminal state before reaching the expected model state');
+ } finally {await statusHandle.dispose();}
+}
 const mime={html:'text/html',mjs:'text/javascript',js:'text/javascript',wasm:'application/wasm',json:'application/json',txt:'text/plain',onnx:'application/octet-stream'};
 const csp="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 const server=createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;if(!/^\/(?:local-model\.html|local-ui\.mjs|local-worker\.mjs|runtime\/[A-Za-z0-9_.-]+|models\/onnx-community\/SmolLM2-135M-Instruct-ONNX-MHA\/(?:[A-Za-z0-9_.-]+|onnx\/model_q4\.onnx))$/.test(pathname))throw Error();const file=await readFile(join('public',pathname.slice(1)));console.log('LOCAL_ASSET',pathname,file.length);res.writeHead(200,{'Content-Type':mime[pathname.split('.').at(-1)]||'application/octet-stream','Content-Security-Policy':csp});res.end(file)}catch(e){console.log('LOCAL_ASSET_MISSING',req.url,e.message);res.writeHead(404);res.end()}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({headless:true});
 try{
- const page=await browser.newPage();const external=[];
- page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')console.log('BROWSER',m.type(),m.text().slice(0,500))});
- page.on('pageerror',e=>console.log('BROWSER_PAGE_ERROR',e.message));
- page.on('worker',w=>console.log('WORKER_CREATED',w.url()));
- page.context().on('response',r=>{if(r.status()>=400)console.log('BROWSER_HTTP_ERROR',r.status(),new URL(r.url()).pathname)});
- page.context().on('requestfailed',r=>console.log('BROWSER_REQUEST_FAILED',new URL(r.url()).pathname,r.failure()?.errorText));
- page.context().on('request',r=>{if(!r.url().startsWith('http://127.0.0.1:'))external.push({method:r.method(),url:r.url()})});
+ const page=await browser.newPage();const external=[],diagnostics=[];
+ const origin='http://127.0.0.1:'+server.address().port;
+ const record=event=>{if(diagnostics.length<30)diagnostics.push(event)};
+ page.on('console',m=>{if(m.type()==='error')record({type:'console_error'})});
+ page.on('pageerror',()=>record({type:'page_error'}));
+ page.context().on('response',r=>{if(r.status()>=400)record({type:'http_error',status:r.status()})});
+ page.context().on('requestfailed',()=>record({type:'request_failed'}));
+ page.context().on('request',r=>{if(new URL(r.url()).origin!==origin)external.push(true)});
+ try {
  await page.goto('http://127.0.0.1:'+server.address().port+'/local-model.html');
  const activeId = () => page.evaluate(() => document.activeElement.id);
  const keyboardActivate = async (id) => {
@@ -24,13 +36,12 @@ try{
  await page.check('#download-consent');
  await keyboardActivate('load');
  assert.equal(await activeId(),'stop','Load must move focus to the enabled stop control');
- await page.waitForFunction(()=>document.getElementById('status').textContent==='Yerel model hazır.'||!document.getElementById('load').disabled,{},{timeout:250000});
- assert.equal(await page.textContent('#status'),'Yerel model hazır.');
+ await requireState(page,'Yerel model hazır.','Model dosyaları yükleniyor…',250000);
  const before=external.length;
  await page.fill('#prompt','What is the capital of France? Answer with the city name.');
  await keyboardActivate('send');
  assert.equal(await activeId(),'stop','Send must leave a usable keyboard control focused');
- await page.waitForFunction(()=>document.getElementById('status').textContent==='Yerel çıkarım tamamlandı.',{},{timeout:90000});
+ await requireState(page,'Yerel çıkarım tamamlandı.','Cihaz üzerinde yanıt üretiliyor…',90000);
  const answer=await page.textContent('#answer');assert.match(answer,/\bParis\b/i);
  assert.equal(external.length,before,'Inference made a new external request');
  assert.equal(external.length,0,'Model page must not contact external origins');
@@ -38,4 +49,8 @@ try{
  assert.equal(await page.locator('#send').isDisabled(),true);
  assert.equal(await activeId(),'load','Stop must return keyboard focus to load');
  console.log('OMEGA_BROWSER_LOCAL_MODEL_EVIDENCE '+JSON.stringify({answer,externalModelAssetGets:before,externalRequestsDuringInference:external.length-before,consent:true,stop:true,keyboardFocus:true}));
+ } catch (error) {
+  console.error('OMEGA_BROWSER_FAILURE_DIAGNOSTICS '+JSON.stringify(diagnostics));
+  throw error;
+ }
 }finally{await browser.close();await new Promise(r=>server.close(r));}
