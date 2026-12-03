@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from scripts.roadmap_guard import validate
 
@@ -22,3 +24,9 @@ def test_exact_order():
 def test_reject_invalid_or_unaccepted(mutate):
     with pytest.raises(ValueError):
         validate(mutate(sample()))
+
+
+def test_committed_checklist_strictly_has_100_unaccepted_items():
+    root = Path(__file__).resolve().parents[1]
+    content = (root / "docs/OMEGA_100_STEPS.md").read_text(encoding="utf-8")
+    assert validate(content) == 100
