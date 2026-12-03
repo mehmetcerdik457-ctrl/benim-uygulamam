@@ -1,0 +1,74 @@
+name: OMEGA PG18 isolated backup restore
+on:
+  pull_request:
+    paths:
+      - 'omega_core/**'
+      - '.github/workflows/omega-pg18-restore.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pg18-backup-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Independent disposable PostgreSQL 18 clusters
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="omega-src-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          dst="omega-dst-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          work="$(mktemp -d)"
+          cleanup() {
+            docker rm -f -v "$src" "$dst" >/dev/null 2>&1 || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          docker pull postgres:18-alpine
+          docker run -d --network none --name "$src" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER=ci_admin -e POSTGRES_DB=omega_source postgres:18-alpine
+          docker run -d --network none --name "$dst" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER=ci_admin -e POSTGRES_DB=omega_restore postgres:18-alpine
+          ready() {
+            for i in $(seq 1 60); do
+              if docker exec "$1" pg_isready -h 127.0.0.1 -U ci_admin -d "$2" >/dev/null; then return 0; fi
+              sleep 1
+            done
+            return 1
+          }
+          ready "$src" omega_source
+          ready "$dst" omega_restore
+          source_sql() { docker exec -i "$src" psql -X -v ON_ERROR_STOP=1 -U ci_admin -d omega_source "$@"; }
+          restore_sql() { docker exec -i "$dst" psql -X -v ON_ERROR_STOP=1 -U ci_admin -d omega_restore "$@"; }
+          test "$(source_sql -Atc 'SELECT current_database()')" = omega_source
+          test "$(restore_sql -Atc 'SELECT current_database()')" = omega_restore
+          test "$(restore_sql -Atc "SELECT to_regnamespace('schema4') IS NULL")" = t
+          source_sql -c 'SELECT version()'
+          source_sql < omega_core/001_init_omega.sql
+          source_sql < omega_core/002_request_nonces.sql
+          source_sql < omega_core/test_schema4.sql
+          source_sql <<'SQL'
+          INSERT INTO schema4.core_entities(entity_key,payload) VALUES ('backup-live','{"fixture":true}'),('backup-deleted','{"fixture":false}');
+          DELETE FROM schema4.core_entities WHERE entity_key='backup-deleted';
+          INSERT INTO schema4.request_nonces(device_id,nonce) VALUES ('synthetic-device','00112233445566778899aabbccddeeff');
+          SQL
+          docker exec "$src" pg_dump -U ci_admin -Fc -d omega_source > "$work/backup.dump"
+          test -s "$work/backup.dump"
+          sha256sum "$work/backup.dump"
+          restore_sql <<'SQL'
+          CREATE ROLE omega_core_service NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          CREATE ROLE omega_core_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          SQL
+          docker exec -i "$dst" pg_restore --exit-on-error --single-transaction -U ci_admin -d omega_restore < "$work/backup.dump"
+          query="SELECT jsonb_build_object('entities',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM schema4.core_entities x),'tombstones',(SELECT jsonb_agg(to_jsonb(x) ORDER BY tombstone_id) FROM schema4.tombstone_records x),'nonces',(SELECT jsonb_agg(to_jsonb(x) ORDER BY device_id,nonce) FROM schema4.request_nonces x))"
+          source_sql -Atc "$query" > "$work/source.json"
+          restore_sql -Atc "$query" > "$work/restore.json"
+          cmp "$work/source.json" "$work/restore.json"
+          test "$(restore_sql -Atc 'SELECT count(*) FROM schema4.core_entities')" = 1
+          test "$(restore_sql -Atc 'SELECT count(*) FROM schema4.tombstone_records')" = 1
+          test "$(restore_sql -Atc 'SELECT count(*) FROM schema4.request_nonces')" = 1
+          restore_sql < omega_core/test_schema4.sql
+          test "$(restore_sql -Atc "SELECT has_table_privilege('omega_core_readonly','schema4.core_entities','DELETE')")" = f
+          test "$(restore_sql -Atc "SELECT has_table_privilege('omega_core_service','schema4.tombstone_records','DELETE')")" = f
+          echo "OMEGA_PG18_INDEPENDENT_BACKUP_RESTORE=PASS"
