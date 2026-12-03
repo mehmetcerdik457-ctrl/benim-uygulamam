@@ -12,9 +12,12 @@ import base64
 import csv
 import hashlib
 import json
+import os
 import re
+import stat
 import sys
 from pathlib import Path
+from contextlib import contextmanager
 
 EXPECTED = tuple(f"OMEGA-{n:03d}" for n in range(1, 101))
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -41,12 +44,42 @@ def _reject_nonfinite(value: str) -> object:
     raise EvidenceError("nonfinite JSON value forbidden")
 
 
-def _bounded_json_file(path: Path, max_bytes: int = 1024 * 1024) -> object:
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
-        raise EvidenceError("missing, symlink, or oversized manifest")
+@contextmanager
+def _opened_regular(path: Path, max_bytes: int, error: str):
+    """Check the descriptor used for the read, not only pathname metadata."""
     try:
+        if path.is_symlink() or not path.is_file():
+            raise EvidenceError(error)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+                raise EvidenceError(error)
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                yield stream
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise EvidenceError(error) from exc
+
+
+def _bounded_bytes(stream, limit: int, error: str):
+    remaining = limit
+    while chunk := stream.read(min(1024 * 1024, remaining + 1)):
+        if len(chunk) > remaining:
+            raise EvidenceError(error)
+        remaining -= len(chunk)
+        yield chunk
+
+
+def _bounded_json_file(path: Path, max_bytes: int = 1024 * 1024) -> object:
+    error = "missing, symlink, or oversized manifest"
+    try:
+        with _opened_regular(path, max_bytes, error) as stream:
+            raw = b"".join(_bounded_bytes(stream, max_bytes, error))
         return json.loads(
-            path.read_text(encoding="utf-8"),
+            raw.decode("utf-8"),
             object_pairs_hook=_unique_object_pairs,
             parse_constant=_reject_nonfinite,
         )
@@ -120,11 +153,10 @@ def _local_file(root: Path, relpath: str) -> Path:
 
 
 def _hash_file(path: Path, limit_bytes: int = 25 * 1024 * 1024) -> str:
-    if path.stat().st_size > limit_bytes:
-        raise EvidenceError("evidence log exceeds limit")
+    error = "evidence log exceeds limit or is not a regular file"
     h = hashlib.sha256()
-    with path.open("rb") as source:
-        while chunk := source.read(1024 * 1024):
+    with _opened_regular(path, limit_bytes, error) as source:
+        for chunk in _bounded_bytes(source, limit_bytes, error):
             h.update(chunk)
     return h.hexdigest()
 

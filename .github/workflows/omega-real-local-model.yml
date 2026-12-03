@@ -1,0 +1,42 @@
+name: OMEGA real local CPU model proof
+on:
+  pull_request:
+    paths:
+      - 'local-model/**'
+      - '.github/workflows/omega-real-local-model.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: local-model
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned model runtime
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Execute real local inference and bounded advisory task
+        env:
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: timeout 240s node proof.mjs
+      - name: Verify evidence
+        run: cd evidence && sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omega-real-local-model-evidence
+          path: local-model/evidence/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build browser runtime
+        run: node build.mjs
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Verify local chat locale and consent
+        run: timeout 45s node locale-proof.mjs
+      - name: Verify browser model chat
+        run: timeout 360s node browser-proof.mjs

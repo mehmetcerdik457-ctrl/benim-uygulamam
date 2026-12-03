@@ -210,7 +210,7 @@
     {
       "id": "OMEGA-042",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Real pinned ONNX CPU and browser inference observed in CI 47095915934; Ollama/llama.cpp selection and benchmark comparison are not independently accepted."
     },
     {
       "id": "OMEGA-043",
@@ -220,12 +220,12 @@
     {
       "id": "OMEGA-044",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "SmolLM2 135M bilingual strict answer quality 0/8 in CI 47097539160; stronger model selection and license/hardware/benchmark comparisons plus independent receipt remain unverified."
     },
     {
       "id": "OMEGA-045",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Pinned model provenance and browser build CI 47095915934 are implementation evidence; independent requirement receipt and full model catalog coverage are missing."
     },
     {
       "id": "OMEGA-046",
@@ -245,7 +245,7 @@
     {
       "id": "OMEGA-049",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Real bilingual CPU probe CI 47097539160 recorded EN 0/4, TR 0/4 strict answers, first-logits latency and tokens/s; model quality, streamed TTFT, VRAM, full task suite and independent receipt remain unverified."
     },
     {
       "id": "OMEGA-050",
@@ -270,7 +270,7 @@
     {
       "id": "OMEGA-054",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Bounded model-choice planner/reviewer and Chromium regression PASS in CI 47096471412; free-form planning, Executor, Security Auditor, Memory Curator and independent per-requirement acceptance remain unverified."
     },
     {
       "id": "OMEGA-055",
@@ -325,7 +325,7 @@
     {
       "id": "OMEGA-065",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "174 Python tests and 5 subtests passed in CI 47095915873; full required CI coverage and independent acceptance not verified."
     },
     {
       "id": "OMEGA-066",
@@ -430,7 +430,7 @@
     {
       "id": "OMEGA-086",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Integrated tests ran in CI 47095915873; complete unit, integration, regression, security and E2E coverage and independent evidence remain unverified."
     },
     {
       "id": "OMEGA-087",
@@ -440,7 +440,7 @@
     {
       "id": "OMEGA-088",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "Fixed bilingual probe now recorded in CI 47097539160; no matched prior/stronger model comparison or independent acceptance."
     },
     {
       "id": "OMEGA-089",
@@ -500,7 +500,7 @@
     {
       "id": "OMEGA-100",
       "status": "BLOCKED",
-      "reason": "Independent per-requirement acceptance evidence, owner authorization and production integration have not been verified"
+      "reason": "All 100 original source fingerprints match. Latest KRAL 1.0.12 candidate CI 46560630896 is debug/unsigned; bilingual model quality 0/8. Independent signatures, real deployment, physical device and rollback acceptance remain unverified."
     }
   ],
   "implementation_test_evidence": [
@@ -519,6 +519,92 @@
       "result": "354_PASS_0_SKIP",
       "canonical_patch_sha256": "125c69fbdce826631f76aba5f1a76cdfcd07915b5cd9dc1bccf6d1b544fb2779",
       "scope": "isolated non-superuser PostgreSQL 16 CI; no production acceptance"
+    },
+    {
+      "suite": "Integrated roadmap guard and Python regression",
+      "run_id": "47095915873",
+      "commit": "af9f0a8c4e210949fcf956f1845c98ce74e7b08f",
+      "result": "174_PASS_5_SUBTESTS",
+      "artifact_zip_sha256": "7b0e303575130e2831858df9b1197a1cefcad7a840eea4fbfd30ea09d7622b7c",
+      "scope": "PR 143 merge-ref CI, public checklist and offline acceptance gate; no independent or production acceptance"
+    },
+    {
+      "suite": "Integrated CPU and Chromium inference",
+      "run_id": "47095915934",
+      "commit": "af9f0a8c4e210949fcf956f1845c98ce74e7b08f",
+      "result": "CPU_AND_BROWSER_PASS_ADVISORY_SEMANTIC_FAIL",
+      "artifact_zip_sha256": "a7b8a7c50764675289ca2f0541b65379fe9e0c1218816071a57341a249ffc6dc",
+      "scope": "PR 143 merge-ref CI; local Paris answer; zero browser external requests; raw planner/reviewer were non-plans, so no advisory quality or production acceptance"
+    },
+    {
+      "suite": "Gpt-asistan legacy debug APK build (not KRAL Genesis)",
+      "repository": "mehmetcerdik457-ctrl/Gpt-asistan",
+      "run_id": "47068608803",
+      "commit": "a5f81975be3be6c13e07f57e923cf6544ccc82d8",
+      "result": "ASSEMBLE_DEBUG_PASS",
+      "artifact_id": "15701360890",
+      "artifact_zip_sha256": "f28c5fb9bdb342e0057349d2cc9f5b0f792e66d9c2bd65e392ca3b79487ec084",
+      "scope": "Legacy com.example.gptasistan debug only, distinct from KRAL Genesis and Cihat. No production signing, device acceptance or deployment"
+    },
+    {
+      "suite": "Bounded two-stage model choice and Chromium regression",
+      "run_id": "47096471412",
+      "commit": "3610a8c57b54816c879506ec2a89218cd98fb3a2",
+      "result": "BOUNDED_ADVISORY_CPU_BROWSER_PASS",
+      "artifact_id": "15712984003",
+      "artifact_zip_sha256": "802b532441913c4ffc563a046d7e0bbeaaa99196fd62a5842e213077cf016f32",
+      "scope": "PR 143 merge-ref CI; real model generated planner and reviewer choice token 389; policy-owned text expands to two safe steps and review; free-form planning, all five agent roles, independent signatures and production not verified"
+    },
+    {
+      "suite": "KRAL Genesis candidate debug APK, unsigned AAB and emulator API 30/36",
+      "repository": "mehmetcerdik457-ctrl/Gpt-asistan",
+      "run_id": "46134580589",
+      "commit": "452ebd3531d7f169c7d0adb5b9bbdc529d083e59",
+      "result": "CANDIDATE_DEBUG_APK_UNSIGNED_AAB_EMULATOR_PASS",
+      "artifact_id": "15259356179",
+      "artifact_zip_sha256": "4a469cd011ed3362c327640738d7130b2adcb65367b10b20a2c44ca0ee5055dd",
+      "scope": "Separate com.example.gptasistan.genesis candidate; debug APK artifact 15259475868, unsigned AAB artifact 15259356179, emulator API 30/36. No Play upload readiness, release signing, physical device or independent production acceptance."
+    },
+    {
+      "suite": "Original master specification fingerprint reconciliation",
+      "commit": "69195356cdec4b9005cac23164f997a9a1877e7a",
+      "result": "100_OF_100_SOURCE_HASHES_MATCH",
+      "catalog_sha256": "d5a3a415efbfbf12eefd862f30d59ca33755add2f1a2859c76fc03b3c49824fc",
+      "scope": "Read-only operator comparison on 2026-12-03; all original description and phase hashes matched in order. No private text exported, no independent signed acceptance."
+    },
+    {
+      "suite": "Local bilingual model quality and performance probe",
+      "run_id": "47097539160",
+      "commit": "69195356cdec4b9005cac23164f997a9a1877e7a",
+      "result": "MEASUREMENT_PASS_QUALITY_0_OF_8_STRICT",
+      "artifact_id": "15714341114",
+      "artifact_zip_sha256": "2e8559d00b8eed487ee5db300ab468e998159ab83c09f6cfda11e6210bc0d4a0",
+      "scope": "8 real CPU cases, EN 0/4 and TR 0/4 exact answer. First-logits latency 40.41–61.60 ms, 66.10–85.37 tokens/s, peak process RSS 797640 KiB. First-logits proxy is not streamed TTFT; no VRAM or infrastructure cost measurement. Existing browser regression passed."
+    },
+    {
+      "suite": "KRAL Genesis 1.0.12 exact-source Android candidate",
+      "repository": "mehmetcerdik457-ctrl/Gpt-asistan",
+      "run_id": "46560630896",
+      "commit": "572ce2ef4cc5a48f9bd6e425674b0f6fbcd9fdc7",
+      "result": "DEBUG_APK_UNSIGNED_AAB_JVM_ROBOLECTRIC_EMULATOR_BACKUP_PASS",
+      "artifact_id": "15445792656",
+      "artifact_zip_sha256": "3f850fcbe671df9152511203fd3c4e135a7bfe628583490c65049f3694b4f083",
+      "apk_sha256": "b2a8a870e88088653698c581e2abf751231e912fc3b4fec9ecb055c0d7f31133",
+      "aab_sha256": "4848231a5470e135c6de0445a24fd6c0329ab623b0686788327a27bb86a4fcd4",
+      "aab_artifact_id": "15444549818",
+      "aab_artifact_zip_sha256": "5565c7b9f24c383a6b99cb37b3081f4a9458a06b05775796e0094805d68084d4",
+      "scope": "Package com.example.gptasistan.genesis versionCode 13. Owner signing, physical device, live model and Play upload not verified for this exact source."
+    },
+    {
+      "suite": "KRAL Genesis historical owner-signed release and emulator smoke",
+      "repository": "mehmetcerdik457-ctrl/Gpt-asistan",
+      "run_id": "46134580589",
+      "commit": "452ebd3531d7f169c7d0adb5b9bbdc529d083e59",
+      "result": "HISTORICAL_SIGNED_RELEASE_APK_AAB_AND_API30_36_SMOKE_PASS",
+      "apk_sha256": "0f81e4593e2a7dbe8f5208dcd4f7550964276a2f171e1cc72bf2f15ec024db4a",
+      "aab_sha256": "0e9568f861be100009a72784369cdf367785b662b7fbfb1b84c3b65581942451",
+      "artifact_zip_sha256": "f460ab841940988ed7a7f073d5df351be2d29bab04fb0dec1b82755bc79798f1",
+      "scope": "Version 1.0.10 versionCode 11 only; historical owner certificate pin and signed APK/AAB verified. Robolectric skipped on HTTP 429; no physical device, upgrade or Play validation. Not evidence of signing version 1.0.12."
     }
   ]
 }

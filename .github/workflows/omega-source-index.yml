@@ -1,0 +1,28 @@
+name: OMEGA committed source index
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-index:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python -m pip install pytest==8.4.2
+      - name: Source index contract
+        run: |
+          mkdir -p index_evidence
+          python -m pytest -q tests/test_omega_source_index.py --junitxml=index_evidence/junit.xml
+          git rev-parse HEAD > index_evidence/source_commit.txt
+          cd index_evidence
+          sha256sum junit.xml source_commit.txt > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omega-source-index-evidence
+          path: index_evidence/
+          if-no-files-found: error
