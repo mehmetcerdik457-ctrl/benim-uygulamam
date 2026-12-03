@@ -53,3 +53,10 @@ içeriğini doğrular ve yerel konsolu o dizinden başlatır. Ardından
 Yerel PostgreSQL yedek ve geri yükleme komutları, yalnızca ayrı Compose
 profilinde çalışır. Komut ve SHA-256 akışı
 [PostgreSQL profil dokümanında](omega_core/README.md) yer alır.
+
+Onaylı yerel görevlerin plan, durum, duraklatma ve denetim çıktıları için
+[yerel görev kuyruğu](docs/OMEGA_LOCAL_TASK_QUEUE_TR.md) belgesini kullanın.
+
+Kalıcı eski kayıtlar ve rollerle PostgreSQL geçişini sınamak için
+[izole geçiş provasını](docs/OMEGA_PERSISTED_MIGRATION_TR.md) kullanın.
+Bu prova Git geçmişi bulunan çalışma ağacında çalışır.

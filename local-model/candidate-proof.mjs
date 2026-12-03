@@ -1,17 +1,20 @@
-// Explicit CI-only public model acquisition. No prompts or private data sent to a provider.
+// Score locally using verified pre-provisioned assets or an explicitly allowed public download.
 import {pipeline,env,LogitsProcessor,LogitsProcessorList} from '@huggingface/transformers';
 import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {model,revision,dtype,downloadCandidate} from './candidate-assets.mjs';
+import {model,revision,dtype,prepareCandidateAssets} from './candidate-assets.mjs';
 import {advisoryMessages,scoreAnswer} from './bilingual-quality.mjs';
-if(process.env.OMEGA_CANDIDATE_DOWNLOAD!=='1')throw Error('Explicit candidate download consent required');
+const sourceDir=process.env.OMEGA_CANDIDATE_ASSET_DIR;
+if(!sourceDir&&process.env.OMEGA_CANDIDATE_DOWNLOAD!=='1'){
+ throw Error('Set OMEGA_CANDIDATE_ASSET_DIR or explicitly consent with OMEGA_CANDIDATE_DOWNLOAD=1');
+}
 const root=await mkdtemp(join(tmpdir(),'omega-qwen-'));
 let generator;
 try{
- const assets=await downloadCandidate(root);
+ const assets=await prepareCandidateAssets(root,sourceDir);
  env.allowLocalModels=true;env.allowRemoteModels=false;env.localModelPath=root+'/';env.useFSCache=false;
  generator=await pipeline('text-generation',model,{revision,dtype,device:'cpu'});
 const fixtures=[
@@ -100,6 +103,7 @@ return benchmarkCases;
   return [language,{total:subset.length,legacyCorrect:subset.filter(x=>x.correct).length,strictCorrect:subset.filter(x=>x.strictCorrect).length}];
  }));
  const evidence={schema:'omega.candidate-model.v1',model,revision,dtype,upstream:'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct',upstreamLicense:'Apache-2.0',runtime:'CPU',assets,zeroShot:summarize(zeroShot),fewShot:summarize(fewShot),zeroShotCases:zeroShot,fewShotCases:fewShot,holdoutFewShot:summarize(holdoutFewShot),holdoutInstructed:summarize(holdoutInstructed),holdoutFewShotCases:holdoutFewShot,holdoutInstructedCases:holdoutInstructed,holdoutNote:'16 new frozen bilingual prompts disjoint from examples and original eight; no production claim',peakProcessRssKiB:process.resourceUsage().maxRSS,firstTokenMetric:'first-logits latency proxy, not streamed TTFT',gpuVramBytes:null,providerApiCalls:0,productionQualityVerified:false};
+ evidence.assetAcquisition=sourceDir?'verified-local-copy':'verified-public-download';
  await mkdir('candidate-evidence',{recursive:true});
  const payload=JSON.stringify(evidence,null,2)+'\n';
  await writeFile('candidate-evidence/qwen.json',payload);
