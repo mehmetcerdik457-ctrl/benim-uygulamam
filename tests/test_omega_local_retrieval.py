@@ -54,6 +54,60 @@ def test_retention_and_scope_are_applied_before_limit(store):
     assert index.search("alpha", owner_id=OWNER, clearance="internal") == []
 
 
+def test_bm25_ranks_turkish_term_frequency_and_line_length(store):
+    index, _ = store
+    snippets = {
+        "a.txt": "çevrimiçi rehber arşiv dizin",
+        "b.txt": "çevrimiçi rehber arşiv",
+        "z.txt": "çevrimiçi rehber çevrimiçi",
+    }
+    for path, text in snippets.items():
+        index.ingest(path, text.encode(), owner_id=OWNER, access_level="public")
+    search = {"owner_id": OWNER, "clearance": "public"}
+    assert [row["path"] for row in index.search("ÇEVRİMİÇİ REHBER", **search)] == ["z.txt", "b.txt", "a.txt"]
+    assert index.search("rehber çevrimiçi", limit=1, **search)[0]["path"] == "z.txt"
+
+
+@pytest.mark.parametrize("hidden", ["owner", "clearance", "expired", "future"])
+def test_bm25_scope_excludes_hidden_lines_from_corpus_statistics(store, hidden):
+    index, clock = store
+    now = clock[0]
+    owner = OTHER if hidden == "owner" else OWNER
+    access = "internal" if hidden == "clearance" else "public"
+    if hidden == "expired":
+        clock[0] -= timedelta(days=1)
+    if hidden == "future":
+        clock[0] += timedelta(seconds=1)
+    index.ingest("hidden.txt", b"alpha\n" * 8, owner_id=owner, access_level=access, retention_days=1)
+    clock[0] = now
+    index.ingest("z.txt", b"alpha beta beta", owner_id=OWNER, access_level="public")
+    index.ingest("a.txt", b"alpha alpha beta\nalpha alpha beta", owner_id=OWNER, access_level="public")
+    search = {"owner_id": OWNER, "clearance": "public"}
+
+    # Both query terms occur in equally many accessible lines, and the matching
+    # lines have the same length and frequency pattern in reverse order.
+    rows = index.search("alpha beta", **search)
+    assert [(row["path"], row["line"]) for row in rows] == [("a.txt", 1), ("a.txt", 2), ("z.txt", 1)]
+    assert index.search("BETA ALPHA", **search) == rows
+
+    # Now alpha actually is more common in the accessible corpus. Its lower
+    # inverse document frequency should reverse the order of the two paths.
+    index.ingest("visible.txt", b"alpha\n" * 8, owner_id=OWNER, access_level="public")
+    assert [row["path"] for row in index.search("alpha beta", **search)] == ["z.txt", "a.txt", "a.txt"]
+
+
+def test_bm25_average_length_excludes_disallowed_lines(store):
+    index, _ = store
+    index.ingest("a.txt", b"alpha", owner_id=OWNER, access_level="public")
+    index.ingest("z.txt", b"alpha alpha beta beta gamma delta", owner_id=OWNER, access_level="public")
+    filler = b"filler " * 60
+    index.ingest("hidden.txt", filler, owner_id=OWNER, access_level="internal")
+    search = {"owner_id": OWNER, "clearance": "public"}
+    assert [row["path"] for row in index.search("alpha", **search)] == ["a.txt", "z.txt"]
+    index.ingest("visible.txt", filler, owner_id=OWNER, access_level="public")
+    assert [row["path"] for row in index.search("alpha", **search)] == ["z.txt", "a.txt"]
+
+
 @pytest.mark.parametrize(("path", "body"), [
     ("unsafe.txt", b"password = fixture-value"),
     ("escaped.json", rb'{"pa\u0073sword": "fixture-value"}'),

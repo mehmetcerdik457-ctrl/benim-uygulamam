@@ -2,11 +2,13 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
 import stat
 import unicodedata
+from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -62,7 +64,23 @@ def _identity(owner_id, clearance):
 def _terms(text):
     folded = unicodedata.normalize("NFKC", text).lower()
     # U+0130 lowercases to i plus a combining dot in Unicode.
-    return set(TERMS.findall(folded.replace("i\u0307", "i").casefold()))
+    return TERMS.findall(folded.replace("i\u0307", "i").casefold())
+
+
+def _term_count(text):
+    return len(_terms(text))
+
+
+def _bm25_score(text, corpus_size, average_length, document_frequencies):
+    frequencies = Counter(_terms(text))
+    k1, b = 1.2, 0.75
+    length_penalty = k1 * (1 - b + b * frequencies.total() / average_length)
+    return math.fsum(
+        math.log1p((corpus_size - documents + 0.5) / (documents + 0.5))
+        * (count * (k1 + 1)) / (count + length_penalty)
+        for term, documents in sorted(json.loads(document_frequencies).items())
+        if (count := frequencies[term])
+    )
 
 
 def read_authorized_document(root, path, sha256):
@@ -117,6 +135,8 @@ class LocalRetrieval:
         self.db = db
         self._clock = clock if clock is not None else lambda: datetime.now(timezone.utc)
         self._read_only = read_only
+        db.create_function("omega_term_count", 1, _term_count, deterministic=True)
+        db.create_function("omega_bm25_score", 4, _bm25_score, deterministic=True)
         if read_only:
             return
         self._metadata = MetadataStore(db, clock=self._clock)
@@ -171,7 +191,7 @@ class LocalRetrieval:
     def ingest(self, path, data, *, owner_id, access_level, retention_days=30):
         _identity(owner_id, access_level)
         lines = _text_lines(_source_path(path), data)
-        tokens = [(number, term) for number, line in enumerate(lines, 1) for term in _terms(line)]
+        tokens = [(number, term) for number, line in enumerate(lines, 1) for term in set(_terms(line))]
         if len(tokens) > MAX_INDEX_TERMS:
             raise RetrievalDenied("document term limit exceeded")
         if type(retention_days) is not int or not 1 <= retention_days <= 365:
@@ -214,26 +234,47 @@ class LocalRetrieval:
         _identity(owner_id, clearance)
         if not isinstance(query, str) or not 1 <= len(query) <= MAX_QUERY_CHARS or type(limit) is not int or not 1 <= limit <= 25:
             raise RetrievalDenied("invalid search parameters")
-        terms = sorted(_terms(query))
+        terms = sorted(set(_terms(query)))
         if not 1 <= len(terms) <= 8:
             raise RetrievalDenied("search requires one to eight terms")
         placeholders = ",".join("?" for _ in terms)
         now = self._now()
-        # All query terms must occur on the cited line. Scope and expiry are
-        # applied before LIMIT; no corpus-wide score can leak another scope.
+        # Each line is a retrieval unit. One SQLite snapshot supplies the eligible
+        # corpus and its matches. Query terms still must occur on the cited line.
         rows = self.db.execute(f"""
-            SELECT d.path, l.line, l.body, c.checksum, p.verified_at
-            FROM knowledge_tokens t
-            JOIN knowledge_lines l ON (l.source_id=t.source_id AND l.line=t.line)
-            JOIN knowledge_documents d ON d.source_id=l.source_id
-            JOIN provenance p ON p.source_id=d.source_id
-            JOIN provenance_checksums c ON c.source_id=d.source_id
-            WHERE t.term IN ({placeholders}) AND d.owner_id=? AND p.owner_id=?
-              AND (p.access_level='public' OR (?='internal' AND p.access_level='internal'))
-              AND p.verified_at<=? AND unixepoch(?)<unixepoch(p.verified_at)+p.retention_days*86400
-            GROUP BY l.source_id, l.line HAVING COUNT(*)=?
-            ORDER BY d.path, l.line LIMIT ?
-        """, (*terms, owner_id, owner_id, clearance, now, now, len(terms), limit))
+            WITH eligible AS MATERIALIZED (
+                SELECT d.source_id, d.path, c.checksum, p.verified_at
+                FROM knowledge_documents d
+                JOIN provenance p ON p.source_id=d.source_id
+                JOIN provenance_checksums c ON c.source_id=d.source_id
+                WHERE d.owner_id=? AND p.owner_id=?
+                  AND (p.access_level='public' OR (?='internal' AND p.access_level='internal'))
+                  AND p.verified_at<=? AND unixepoch(?)<unixepoch(p.verified_at)+p.retention_days*86400
+            ), hits AS MATERIALIZED (
+                SELECT t.source_id, t.line, t.term
+                FROM eligible e JOIN knowledge_tokens t ON t.source_id=e.source_id
+                WHERE t.term IN ({placeholders})
+            ), matches AS (
+                SELECT source_id, line FROM hits GROUP BY source_id, line HAVING COUNT(*)=?
+            ), term_counts AS (
+                SELECT term, COUNT(*) AS frequency FROM hits GROUP BY term
+            ), frequencies AS (
+                SELECT json_group_object(term, frequency) AS distribution FROM term_counts
+            ), lengths AS MATERIALIZED (
+                SELECT omega_term_count(l.body) AS token_count
+                FROM eligible e JOIN knowledge_lines l ON l.source_id=e.source_id
+            ), corpus AS (
+                SELECT COUNT(*) AS size, AVG(token_count) AS average_length
+                FROM lengths WHERE token_count>0
+            )
+            SELECT e.path, l.line, l.body, e.checksum, e.verified_at
+            FROM matches m
+            JOIN eligible e ON e.source_id=m.source_id
+            JOIN knowledge_lines l ON (l.source_id=m.source_id AND l.line=m.line)
+            CROSS JOIN corpus c CROSS JOIN frequencies f
+            ORDER BY omega_bm25_score(l.body, c.size, c.average_length, f.distribution) DESC,
+                     e.path COLLATE BINARY, l.line LIMIT ?
+        """, (owner_id, owner_id, clearance, now, now, *terms, len(terms), limit))
         return [dict(path=path, line=line, text=body, revision=checksum,
                      verified_at=verified, untrusted_content=True)
                 for path, line, body, checksum, verified in rows]
