@@ -86,6 +86,59 @@ const steps=validatePlan(planner.text);
 const reviewer=await choose('Review this advisory plan: '+planner.text+'\nChoose useful feedback. Do not claim execution.',reviews);
 assert.match(reviewer.text,/no file access was performed/i);
 const evidence={model,revision,dtype:'q4',runtime:'CPU',source:'local_weights',providerApiCalls:0,chat,task:{mode:'bounded_model_choice_advisory_two_stage',freeFormPlanningVerified:false,planner:{...planner,steps},reviewer,externalActions:0}};
+// OMEGA-049: small, fixed bilingual quality/performance probe, not a production benchmark.
+const fixtures=[
+ {id:'en-capital',language:'en',prompt:'What is the capital of France? Answer only with the city name.',expected:'Paris'},
+ {id:'en-arithmetic',language:'en',prompt:'What is 2 + 3? Answer only with the number.',expected:'5'},
+ {id:'en-translation',language:'en',prompt:'Translate the Turkish word "su" into English. Answer only with one word.',expected:'water'},
+ {id:'en-format',language:'en',prompt:'Return only the word OK in uppercase.',expected:'OK'},
+ {id:'tr-capital',language:'tr',prompt:'Türkiye’nin başkenti neresidir? Sadece şehir adını yaz.',expected:'Ankara'},
+ {id:'tr-arithmetic',language:'tr',prompt:'2 + 3 kaç eder? Sadece sayıyı yaz.',expected:'5'},
+ {id:'tr-translation',language:'tr',prompt:'İngilizce "water" kelimesinin Türkçesini tek kelime olarak yaz.',expected:'su'},
+ {id:'tr-format',language:'tr',prompt:'Yalnızca TAMAM kelimesini yaz.',expected:'TAMAM'}
+];
+function normalizedAnswer(value){
+ return value.normalize('NFKC').trim().replace(/[.!?]+$/u,'').trim().toLocaleLowerCase('tr');
+}
+function exactAnswer(actual,expected){
+ return normalizedAnswer(actual)===normalizedAnswer(expected);
+}
+assert.equal(exactAnswer(' Paris. ','Paris'),true);
+assert.equal(exactAnswer('Not Paris','Paris'),false);
+assert.equal(exactAnswer('15','5'),false);
+assert.equal(exactAnswer('','su'),false);
+class FirstLogitsClock extends LogitsProcessor {
+ constructor(start){super();this.start=start;this.firstMs=null;}
+ _call(_ids,logits){
+  if(this.firstMs===null)this.firstMs=performance.now()-this.start;
+  return logits;
+ }
+}
+const benchmarkCases=[];
+for(const fixture of fixtures){
+ const prompt=generator.tokenizer.apply_chat_template([{role:'user',content:fixture.prompt}],{tokenize:false,add_generation_prompt:true});
+ const inputs=generator.tokenizer(prompt,{add_special_tokens:false});
+ const inputLength=inputs.input_ids.dims.at(-1);
+ const started=performance.now();
+ const clock=new FirstLogitsClock(started);
+ const processors=new LogitsProcessorList();processors.push(clock);
+ const output=await generator.model.generate({...inputs,max_new_tokens:24,do_sample:false,logits_processor:processors});
+ const elapsedMs=performance.now()-started;
+ const generated=output.tolist()[0].slice(inputLength).map(Number);
+ const answer=generator.tokenizer.decode(generated,{skip_special_tokens:true}).trim();
+ assert.ok(generated.length>0&&generated.length<=24,'Unexpected token count');
+ assert.ok(Number.isFinite(clock.firstMs)&&clock.firstMs>=0&&clock.firstMs<=elapsedMs,'Missing first-logits timing');
+ assert.ok(Number.isFinite(elapsedMs)&&elapsedMs>0);
+ benchmarkCases.push({...fixture,answer,correct:exactAnswer(answer,fixture.expected),generatedTokens:generated.length,elapsedMs:Math.round(elapsedMs*100)/100,firstLogitsMs:Math.round(clock.firstMs*100)/100,tokensPerSecond:Math.round(generated.length*100000/elapsedMs)/100});
+}
+assert.equal(benchmarkCases.length,8);
+const byLanguage=Object.fromEntries(['tr','en'].map(language=>{
+ const cases=benchmarkCases.filter(x=>x.language===language);
+ assert.equal(cases.length,4);
+ return [language,{total:cases.length,correct:cases.filter(x=>x.correct).length}];
+}));
+evidence.benchmark={schema:'omega.bilingual-probe.v1',scoring:'normalized exact match; failures retained',cases:benchmarkCases,byLanguage,total:8,correct:benchmarkCases.filter(x=>x.correct).length,peakProcessRssKiB:process.resourceUsage().maxRSS,firstTokenMetric:'first-logits latency proxy, not streamed TTFT',gpuVramBytes:null,providerApiCostUsd:0,computeCostUsd:null,productionQualityVerified:false};
+console.log('OMEGA_BILINGUAL_BENCHMARK '+JSON.stringify(evidence.benchmark));
 await mkdir('evidence',{recursive:true});
 const payload=JSON.stringify(evidence,null,2)+'\n';
 await writeFile('evidence/local-model.json',payload);
