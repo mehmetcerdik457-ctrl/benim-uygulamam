@@ -13,17 +13,29 @@ try{
  page.context().on('requestfailed',r=>console.log('BROWSER_REQUEST_FAILED',new URL(r.url()).pathname,r.failure()?.errorText));
  page.context().on('request',r=>{if(!r.url().startsWith('http://127.0.0.1:'))external.push({method:r.method(),url:r.url()})});
  await page.goto('http://127.0.0.1:'+server.address().port+'/local-model.html');
- await page.click('#load');assert.match(await page.textContent('#status'),/onayı/);
- await page.check('#download-consent');await page.click('#load');
+ const activeId = () => page.evaluate(() => document.activeElement.id);
+ const keyboardActivate = async (id) => {
+  await page.locator('#'+id).focus();
+  await page.keyboard.press('Enter');
+ };
+ await keyboardActivate('load');
+ assert.match(await page.textContent('#status'),/onayı/);
+ assert.equal(await activeId(),'load','Consent denial must leave keyboard focus on load');
+ await page.check('#download-consent');
+ await keyboardActivate('load');
+ assert.equal(await activeId(),'stop','Load must move focus to the enabled stop control');
  await page.waitForFunction(()=>document.getElementById('status').textContent==='Yerel model hazır.'||!document.getElementById('load').disabled,{},{timeout:250000});
  assert.equal(await page.textContent('#status'),'Yerel model hazır.');
  const before=external.length;
  await page.fill('#prompt','What is the capital of France? Answer with the city name.');
- await page.click('#send');
+ await keyboardActivate('send');
+ assert.equal(await activeId(),'stop','Send must leave a usable keyboard control focused');
  await page.waitForFunction(()=>document.getElementById('status').textContent==='Yerel çıkarım tamamlandı.',{},{timeout:90000});
  const answer=await page.textContent('#answer');assert.match(answer,/\bParis\b/i);
  assert.equal(external.length,before,'Inference made a new external request');
  assert.equal(external.length,0,'Model page must not contact external origins');
- await page.click('#stop');assert.equal(await page.locator('#send').isDisabled(),true);
- console.log('OMEGA_BROWSER_LOCAL_MODEL_EVIDENCE '+JSON.stringify({answer,externalModelAssetGets:before,externalRequestsDuringInference:external.length-before,consent:true,stop:true}));
+ await keyboardActivate('stop');
+ assert.equal(await page.locator('#send').isDisabled(),true);
+ assert.equal(await activeId(),'load','Stop must return keyboard focus to load');
+ console.log('OMEGA_BROWSER_LOCAL_MODEL_EVIDENCE '+JSON.stringify({answer,externalModelAssetGets:before,externalRequestsDuringInference:external.length-before,consent:true,stop:true,keyboardFocus:true}));
 }finally{await browser.close();await new Promise(r=>server.close(r));}
