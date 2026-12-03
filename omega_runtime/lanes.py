@@ -3,6 +3,7 @@ Only public fixture integrity checks are executable. No shell, network or LLM.
 """
 import json
 import time
+from threading import Event
 from enum import Enum
 from pathlib import Path
 from omega_queue import Queue
@@ -26,6 +27,7 @@ class LaneCoordinator:
         if path.is_symlink() or not path.parent.is_dir():
             raise ValueError('dedicated local database path required')
         self.owner=owner
+        self._stop_requested=Event()
         self.queue=Queue(str(path))
         try:
             self._check_owners()
@@ -69,6 +71,8 @@ class LaneCoordinator:
     def run_one(self, principal):
         self._auth(principal)
         with self.queue.lock:
+            if self._stop_requested.is_set():
+                return None
             self._check_owners()
             for (ident,) in self.queue.db.execute("SELECT id FROM jobs WHERE status='READY'"):
                 self.queue.verified_plan(ident)
@@ -79,6 +83,38 @@ class LaneCoordinator:
             review=Reviewer().review(plan,result,self.queue)
             return {**result,'review':review,'review_lane':Lane.INSPECTOR_AUDIT.value,
                     'independent_acceptance':False}
+
+    def request_stop(self, principal):
+        """Latch a process-local cooperative stop; already running work may finish."""
+        self._auth(principal)
+        self._stop_requested.set()
+
+    def run_batch(self, principal, *, max_steps, max_seconds):
+        """Bound local approved fixture dispatches; no retries or external actions."""
+        self._auth(principal)
+        if type(max_steps) is not int or not 1<=max_steps<=32:
+            raise ValueError('invalid step budget')
+        if type(max_seconds) not in (int,float) or not 0<=max_seconds<=30:
+            raise ValueError('invalid time budget')
+        deadline=time.monotonic()+max_seconds
+        results=[]
+        reason='STEP_BUDGET'
+        for _ in range(max_steps):
+            # Check after acquiring the existing queue lock, not before a wait.
+            # run_one uses the same reentrant lock and existing audit checks.
+            with self.queue.lock:
+                if self._stop_requested.is_set():
+                    reason='STOP_REQUESTED'
+                    break
+                if time.monotonic()>=deadline:
+                    reason='TIME_BUDGET'
+                    break
+                result=self.run_one(principal)
+                if result is None:
+                    reason='STOP_REQUESTED' if self._stop_requested.is_set() else 'QUEUE_EMPTY'
+                    break
+                results.append(result)
+        return {'reason':reason,'results':results,'independent_acceptance':False}
 
     def close(self):
         self.queue.close()
