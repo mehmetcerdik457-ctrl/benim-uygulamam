@@ -270,7 +270,7 @@
     {
       "id": "OMEGA-054",
       "status": "BLOCKED",
-      "reason": "Two raw advisory outputs in CI 47095915934 failed semantic planning; candidate 3610a8c57b54816c879506ec2a89218cd98fb3a2 adds bounded model-choice proof, not independent verification of all five roles."
+      "reason": "Bounded model-choice planner/reviewer and Chromium regression PASS in CI 47096471412; free-form planning, Executor, Security Auditor, Memory Curator and independent per-requirement acceptance remain unverified."
     },
     {
       "id": "OMEGA-055",
@@ -545,6 +545,15 @@
       "artifact_id": "15701360890",
       "artifact_zip_sha256": "f28c5fb9bdb342e0057349d2cc9f5b0f792e66d9c2bd65e392ca3b79487ec084",
       "scope": "Debug APK only; no production signing, device acceptance or deployment"
+    },
+    {
+      "suite": "Bounded two-stage model choice and Chromium regression",
+      "run_id": "47096471412",
+      "commit": "3610a8c57b54816c879506ec2a89218cd98fb3a2",
+      "result": "BOUNDED_ADVISORY_CPU_BROWSER_PASS",
+      "artifact_id": "15712984003",
+      "artifact_zip_sha256": "802b532441913c4ffc563a046d7e0bbeaaa99196fd62a5842e213077cf016f32",
+      "scope": "PR 143 merge-ref CI; real model generated planner and reviewer choice token 389; policy-owned text expands to two safe steps and review; free-form planning, all five agent roles, independent signatures and production not verified"
     }
   ]
 }
