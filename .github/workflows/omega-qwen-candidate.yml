@@ -1,0 +1,37 @@
+name: OMEGA isolated Qwen candidate
+on:
+  pull_request:
+    paths:
+      - 'local-model/candidate-*.mjs'
+      - '.github/workflows/omega-qwen-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: local-model
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Asset integrity contracts
+        run: node --test candidate-assets.test.mjs bilingual-quality.test.mjs
+      - name: Install pinned runtime
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Compare real offline model answers
+        env:
+          OMEGA_CANDIDATE_DOWNLOAD: '1'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: timeout 720s node candidate-proof.mjs
+      - name: Verify evidence
+        run: cd candidate-evidence && sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omega-qwen-candidate-evidence
+          path: local-model/candidate-evidence/
+          if-no-files-found: error
+          retention-days: 7
