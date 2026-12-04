@@ -213,6 +213,17 @@ def _citation(path, line, body, checksum, verified):
     return result
 
 
+ELIGIBLE_SOURCES = """
+    SELECT d.source_id, d.path, c.checksum, p.verified_at
+    FROM knowledge_documents d
+    JOIN provenance p ON p.source_id=d.source_id
+    JOIN provenance_checksums c ON c.source_id=d.source_id
+    WHERE d.owner_id=? AND p.owner_id=?
+      AND (p.access_level='public' OR (?='internal' AND p.access_level='internal'))
+      AND p.verified_at<=? AND unixepoch(?)<unixepoch(p.verified_at)+p.retention_days*86400
+"""
+
+
 class LocalRetrieval:
     """Accept only trusted local caller scopes. No network or model calls."""
 
@@ -317,6 +328,9 @@ class LocalRetrieval:
         return revision
 
     def search(self, query, *, owner_id, clearance, limit=10):
+        return self._search_at(query, owner_id, clearance, limit, self._now())
+
+    def _search_at(self, query, owner_id, clearance, limit, now, *, approved=None):
         _identity(owner_id, clearance)
         if not isinstance(query, str) or not 1 <= len(query) <= MAX_QUERY_CHARS or type(limit) is not int or not 1 <= limit <= 25:
             raise RetrievalDenied("invalid search parameters")
@@ -324,21 +338,27 @@ class LocalRetrieval:
         if not 1 <= len(terms) <= 8:
             raise RetrievalDenied("search requires one to eight terms")
         placeholders = ",".join("?" for _ in terms)
-        now = self._now()
+        scope_cte = ""
+        scope_join = ""
+        scope_args = ()
+        if approved is not None:
+            scope_cte = """
+                , approved AS MATERIALIZED (
+                    SELECT json_extract(value, '$[0]') AS path,
+                           json_extract(value, '$[1]') AS line,
+                           json_extract(value, '$[2]') AS revision
+                    FROM json_each(?)
+                )
+            """
+            scope_join = "JOIN approved a ON a.path=e.path AND a.revision=e.checksum AND a.line="
+            scope_args = (json.dumps(approved),)
         # Each line is a retrieval unit. One SQLite snapshot supplies the eligible
         # corpus and its matches. Query terms still must occur on the cited line.
         rows = self.db.execute(f"""
-            WITH eligible AS MATERIALIZED (
-                SELECT d.source_id, d.path, c.checksum, p.verified_at
-                FROM knowledge_documents d
-                JOIN provenance p ON p.source_id=d.source_id
-                JOIN provenance_checksums c ON c.source_id=d.source_id
-                WHERE d.owner_id=? AND p.owner_id=?
-                  AND (p.access_level='public' OR (?='internal' AND p.access_level='internal'))
-                  AND p.verified_at<=? AND unixepoch(?)<unixepoch(p.verified_at)+p.retention_days*86400
-            ), hits AS MATERIALIZED (
+            WITH eligible AS MATERIALIZED ({ELIGIBLE_SOURCES}) {scope_cte}, hits AS MATERIALIZED (
                 SELECT t.source_id, t.line, t.term
                 FROM eligible e JOIN knowledge_tokens t ON t.source_id=e.source_id
+                {scope_join + "t.line" if scope_join else ""}
                 WHERE t.term IN ({placeholders})
             ), matches AS (
                 SELECT source_id, line FROM hits GROUP BY source_id, line HAVING COUNT(*)=?
@@ -349,6 +369,7 @@ class LocalRetrieval:
             ), lengths AS MATERIALIZED (
                 SELECT omega_term_count(omega_line_text(e.path, l.body)) AS token_count
                 FROM eligible e JOIN knowledge_lines l ON l.source_id=e.source_id
+                {scope_join + "l.line" if scope_join else ""}
             ), corpus AS (
                 SELECT COUNT(*) AS size, AVG(token_count) AS average_length
                 FROM lengths WHERE token_count>0
@@ -360,7 +381,7 @@ class LocalRetrieval:
             CROSS JOIN corpus c CROSS JOIN frequencies f
             ORDER BY omega_bm25_score(omega_line_text(e.path, l.body), c.size, c.average_length, f.distribution) DESC,
                      e.path COLLATE BINARY, l.line LIMIT ?
-        """, (owner_id, owner_id, clearance, now, now, *terms, len(terms), limit))
+        """, (owner_id, owner_id, clearance, now, now, *scope_args, *terms, len(terms), limit))
         return [_citation(*row) for row in rows]
 
     def forget(self, path, *, owner_id, clearance):

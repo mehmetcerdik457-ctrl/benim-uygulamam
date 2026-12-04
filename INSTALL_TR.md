@@ -69,3 +69,6 @@ Bağlantı durumlarını ve istek sınırlarını
 
 V34 kaynağıyla çalışan izinli stdio araç oturumu için
 [yerel MCP istemcisi](docs/OMEGA_LOCAL_MCP_TR.md) belgesini kullanın.
+
+Önceden onaylanmış yerel vektörlerle BM25 ve semantik sıralamayı birleştirmek
+için [hibrit arama](docs/OMEGA_HYBRID_RETRIEVAL_TR.md) belgesini kullanın.

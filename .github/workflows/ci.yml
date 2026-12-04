@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p metadata_evidence
           python -m pytest -q tests/test_omega_metadata.py tests/test_metadata_read_scope.py \
-            tests/test_metadata_freshness.py tests/test_omega_local_retrieval.py \
+            tests/test_metadata_freshness.py tests/test_omega_local_retrieval.py tests/test_omega_hybrid_retrieval.py \
             --junitxml=metadata_evidence/junit.xml
           git rev-parse HEAD > metadata_evidence/source_commit.txt
           cd metadata_evidence
