@@ -28,10 +28,14 @@ Yedek, `omega_local` içindeki `schema4` şemasını, silme kayıtlarını, nonc
 geçmişini ve şema yetkilerini içerir. Dosya 0600 izinlidir ve komut kaydedilen
 dosyanın SHA-256 değerini gösterir. Bu değeri ayrı, güvenilir bir kayda alın ve
 geri yüklemede `EXPECTED_SHA256` olarak kullanın. Arşivi özel bir dizinde saklayın.
+Bu yerel komutlar en fazla 1 GiB arşiv işler. Geri yükleme önce normal dosyadan
+özel bir geçici kopya alır ve özetini doğrular. Okuma sırasında değişen dosya
+veya sembolik bağlantı reddedilir.
 `pg_restore` kümenin yerel yönetici yetkileriyle çalışır. Yalnızca kendinizin
 oluşturduğu ve güvenilir SHA-256 kaydı bulunan arşivleri kullanın.
 
 Geri yükleme aynı PostgreSQL ana sürümünde `omega_restore_` ile başlayan yeni
-bir veritabanı açar. Şema ve veriler tek işlemde geri yüklenir. Arşiv verisi
+bir veritabanı açar. Hedef, genel bağlantı yetkisi kaldırıldıktan sonra
+bağlantı kabul eder. Şema ve veriler tek işlemde geri yüklenir. Arşiv verisi
 yüklenemezse işlem geri alınır ve hedef veritabanı ayrı kalır. API'yi geri
 yüklenen hedefe geçirmek ayrı bir yapılandırma adımıdır.
