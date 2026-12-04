@@ -1,0 +1,28 @@
+{
+  "documents": [
+    {"id":"fixture-tr-01","text":"Yedek kopyası bağımsız, boş bir PostgreSQL kümesine yüklenir. Kaynakla satır sayıları, roller ve erişim denetimleri karşılaştırılır."},
+    {"id":"fixture-tr-02","text":"Android güncellemesi kurulmadan önce uygulama paketi, sürüm kodu ve imzalayan sertifikanın parmak izi karşılaştırılır."},
+    {"id":"fixture-tr-03","text":"Operasyon kayıtları bağlantı dizelerini ve gizli anahtarları içermez. Teşhis için yalnız işlem kimliği ve hata türü gösterilir."},
+    {"id":"fixture-tr-04","text":"Durdurma istendiğinde etkin iş adımı güvenli bir sınırda kapanır. Ardından planlanmış yeni adımlar başlatılmaz."},
+    {"id":"fixture-tr-05","text":"Tüketici geçici hata aldığında kuyruk öğesini gecikmeyle tekrar dener. Üst sınırdan sonra öğe incelemeye ayrılır."},
+    {"id":"fixture-tr-06","text":"Düşük bellekli telefonda daha küçük ağırlıklar seçilir. Kaynak profili cihazın kullanılabilir belleğini ayrıca ölçer."},
+    {"id":"fixture-en-01","text":"The server checks purchase receipts and declines subscriptions after the store marks their transactions as revoked or expired."},
+    {"id":"fixture-en-02","text":"A staging deployment receipt ties the running artifact to a Git commit and a prior revision that can be redeployed during rollback."},
+    {"id":"fixture-en-03","text":"Search ranks documents inside the requesting tenant's approved corpus. Other tenants' files are excluded before scoring."},
+    {"id":"fixture-en-04","text":"On-device inference uses locally provisioned weights and produces answers with the network disconnected."},
+    {"id":"fixture-en-05","text":"A signed request with a challenge nonce is accepted once. An identical replay is rejected even if the signature still verifies."},
+    {"id":"fixture-en-06","text":"A weekly team meeting allocates time for backlog triage and documents decisions for the following sprint."}
+  ],
+  "queries": [
+    {"id":"cross-en-01","language":"en","text":"Restore backup to separate empty server","expectedId":"fixture-tr-01"},
+    {"id":"cross-en-02","language":"en","text":"What must match before an Android package can replace an installed application?","expectedId":"fixture-tr-02"},
+    {"id":"cross-en-03","language":"en","text":"How can incident traces help troubleshoot without leaking credentials?","expectedId":"fixture-tr-03"},
+    {"id":"cross-en-04","language":"en","text":"How does a running workflow react to a cancellation without interrupting work midway?","expectedId":"fixture-tr-04"},
+    {"id":"cross-en-05","language":"en","text":"What happens when a background message fails repeatedly and exhausts its retry budget?","expectedId":"fixture-tr-05"},
+    {"id":"cross-tr-01","language":"tr","text":"Mağaza iptal ettiği alışverişler için sunucuda abonelik nasıl sonlandırılır?","expectedId":"fixture-en-01"},
+    {"id":"cross-tr-02","language":"tr","text":"Dağıtılmış sürümün hangi kaynak değişikliğinden geldiği ve geri dönüş sürümü nasıl kanıtlanır?","expectedId":"fixture-en-02"},
+    {"id":"cross-tr-03","language":"tr","text":"Arama sırasında başka bir kuruluşun belgeleri neden sonuç havuzuna girmiyor?","expectedId":"fixture-en-03"},
+    {"id":"cross-tr-04","language":"tr","text":"İnternet bağlantısı kapalıyken telefon kendi başına nasıl yanıt üretir?","expectedId":"fixture-en-04"},
+    {"id":"cross-tr-05","language":"tr","text":"Geçerli imzalı bir isteğin ikinci kez kullanılmasını hangi kontrol önler?","expectedId":"fixture-en-05"}
+  ]
+}

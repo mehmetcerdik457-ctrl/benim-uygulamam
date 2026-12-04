@@ -1,0 +1,9 @@
+.git
+**/.env
+**/.env.*
+**/__pycache__
+**/*.pyc
+**/node_modules
+.pytest_cache
+v34_runtime_candidate
+v34_source_run
