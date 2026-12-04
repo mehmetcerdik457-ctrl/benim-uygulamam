@@ -18,6 +18,7 @@ LOCAL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}(?::[A-Za-z0-9][A-Za-z0-9
 CLOUD_TAG = re.compile(r"(?:^|[-:.])cloud(?:$|[-:.])", re.IGNORECASE)
 SIGNED_PROVIDER_ENV = "OMEGA_EXTERNAL_PROVIDERS"
 UPSTREAM_OBSERVATION_SECONDS = 300
+REQUEST_OUTCOMES = ("SUCCEEDED", "FAILED", "BUSY")
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,8 @@ class ProviderRegistry:
         self._lock = threading.Lock()
         self._in_flight = dict.fromkeys(BY_ID, 0)
         self._observations = {}
+        self._request_counts = {provider: dict.fromkeys(REQUEST_OUTCOMES, 0) for provider in BY_ID}
+        self._request_seconds = dict.fromkeys(BY_ID, 0.0)
 
     def _stamp(self, config):
         material = json.dumps(config, ensure_ascii=True, separators=(",", ":")).encode("ascii")
@@ -107,18 +110,23 @@ class ProviderRegistry:
         stamp = self._stamp(config)
         with self._lock:
             if self._in_flight[provider] >= definition.max_in_flight:
+                self._request_counts[provider]["BUSY"] += 1
                 raise ProviderBusy()
             self._in_flight[provider] += 1
+            started_at = self._clock()
         status = "FAILED"
         try:
             yield
             status = "SUCCEEDED"
         finally:
             with self._lock:
+                completed_at = self._clock()
                 self._in_flight[provider] -= 1
-                self._observations[provider] = Observation(stamp, self._clock(), operation, status)
+                self._observations[provider] = Observation(stamp, completed_at, operation, status)
+                self._request_counts[provider][status] += 1
+                self._request_seconds[provider] += max(0.0, completed_at - started_at)
 
-    def describe(self, *, openai_model, openai_allowlist):
+    def describe(self, *, openai_model, openai_allowlist, include_metrics=False):
         key = openai_key()
         model = local_model()
         configs = {provider: external_config(provider) for provider in SIGNED_MODELS}
@@ -129,7 +137,14 @@ class ProviderRegistry:
         )
         with self._lock:
             now = self._clock()
-            return [self._describe(provider, configs[provider.id], now) for provider in PROVIDERS]
+            result = []
+            for provider in PROVIDERS:
+                entry = self._describe(provider, configs[provider.id], now)
+                if include_metrics:
+                    entry["request_counts"] = self._request_counts[provider.id].copy()
+                    entry["request_seconds"] = self._request_seconds[provider.id]
+                result.append(entry)
+            return result
 
     def _describe(self, provider, config, now):
         observed = self._observations.get(provider.id)
