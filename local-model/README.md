@@ -23,3 +23,16 @@ Değerlendirme tamamlandığında sonuçları `candidate-evidence/qwen.json` dos
 `node runtime-profile.mjs` komutu, model ağırlıkları veya ağ bağlantısı olmadan bu makinenin Node, mimari, erişilebilir işlemci paralelliği ve RAM bilgilerini JSON olarak yazar. `visibleCgroupV2CpuQuotaCores`, görülebilen en dar cgroup v2 CPU kotasıdır. Sonlu bir kota okunamadığında değer `null` olur. Bellek kapasitesi, Node tarafından bildirilen işlem sınırı ile makine toplamının küçük olanıdır.
 
 Qwen ve SmolLM2 CPU değerlendirmeleri donanım profilini ve her stratejinin duvar saati ile işlem CPU süresini kanıta ekler. `processLifetimePeakRssKiB`, süreç başladığından beri gözlenen en yüksek kullanım değeridir. GPU yürütme, kullanılabilir VRAM ve hedef telefon performansı için o donanımda ayrı ölçüm gerekir.
+
+## Türkçe ve İngilizce belge vektörleri
+
+OMEGA-038 deneyi, `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` resmi INT8 ONNX modelini CPU'da çalıştırır. Dört varlık sabit revision, boyut ve SHA-256 ile doğrulanır. Modelin bu ONNX dosyası AVX512-VNNI olarak yayımlanmıştır ve cihaz uyumluluğu kullanılan donanımda sınanmalıdır.
+
+`embedding-bundle.mjs`, yerel UTF-8 JSON dosyasından `{"documents":[{"id":"fixture-tr-01","text":"Onaylı örnek belge"}],"query":{"text":"Örnek belge"}}` biçimini alır. Belge kimlikleri metinden bağımsızdır. Çıktı, 384 boyutlu L2-normalize vektörlerle `omega.vector-bundle.v1` yapısındadır.
+
+```sh
+OMEGA_EMBEDDING_DOWNLOAD=1 node embedding-bundle.mjs /path/to/input.json > /path/to/bundle.json
+OMEGA_EMBEDDING_ASSET_DIR=/path/to/model-files node embedding-proof.mjs /path/to/embedding-evidence
+```
+
+`OMEGA_EMBEDDING_ASSET_DIR` ayarlandığında yerel dosya eksik veya bozuksa işlem durur. Önceden sağlanan dizinde `config.json`, `tokenizer.json`, `tokenizer_config.json` ve `onnx/model_qint8_avx512_vnni.onnx` olmalıdır. Ağırlık indirmesine izin verilse de sorgu ve belge metinleri yerel çıkarımda kalır. Sentetik değerlendirme kanıtında sıralamalar, Recall@1/3, MRR, CPU ve bellek ölçümleri bulunur.

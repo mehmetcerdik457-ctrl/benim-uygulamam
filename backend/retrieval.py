@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from backend.metadata import MetadataStore
+from backend.pdf_text import PdfDenied, extract_pages
 
 MAX_DOCUMENT_BYTES = 128 * 1024
 MAX_DOCUMENTS = 500
@@ -23,6 +24,8 @@ MAX_INDEX_TERMS = 8192
 MAX_QUERY_CHARS = 256
 FORMATS = {".md", ".markdown", ".json", ".txt"}
 CHAT_SUFFIX = ".jsonl"
+PDF_SUFFIX = ".pdf"
+STRUCTURED_SUFFIXES = (CHAT_SUFFIX, PDF_SUFFIX)
 CHAT_SCHEMA = "omega.chat-export.v1"
 CHAT_ROLES = {"user", "assistant", "system"}
 UTC_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
@@ -54,7 +57,7 @@ def _source_path(path):
         or not candidate.parts
         or any(part.startswith(".") for part in candidate.parts)
         or any(char in path for char in ("\\", ":", "\x00", "\n", "\r"))
-        or candidate.suffix.lower() not in FORMATS | {CHAT_SUFFIX}
+        or candidate.suffix.lower() not in FORMATS | set(STRUCTURED_SUFFIXES)
     ):
         raise RetrievalDenied("invalid document path")
     return candidate
@@ -76,7 +79,7 @@ def _term_count(text):
 
 
 def _line_text(path, body):
-    return json.loads(body)["text"] if path.lower().endswith(CHAT_SUFFIX) else body
+    return json.loads(body)["text"] if path.lower().endswith(STRUCTURED_SUFFIXES) else body
 
 
 def _bm25_score(text, corpus_size, average_length, document_frequencies):
@@ -193,11 +196,33 @@ def _chat_lines(text):
     return rows
 
 
+def _pdf_lines(data):
+    try:
+        pages = extract_pages(data)
+    except PdfDenied as error:
+        raise RetrievalDenied(str(error)) from None
+    rows = []
+    lines_examined = 0
+    for page_number, page in enumerate(pages, 1):
+        _check_indexable_text(page)
+        lines = page.splitlines()
+        lines_examined += len(lines)
+        if lines_examined > MAX_LINES or any(len(line) > MAX_LINE_CHARS for line in lines):
+            raise RetrievalDenied("PDF line limit exceeded")
+        for row_number, text in enumerate(lines, 1):
+            if text.strip():
+                body = json.dumps(dict(page=page_number, row=row_number, text=text), ensure_ascii=False)
+                rows.append((len(rows) + 1, body, text))
+    return rows
+
+
 def _document_lines(path, data, document_format):
     source = _source_path(path)
     suffix = source.suffix.lower()
     if document_format == "chat-jsonl" and suffix == CHAT_SUFFIX:
         return _chat_lines(_document_text(data))
+    if document_format == "pdf" and suffix == PDF_SUFFIX:
+        return _pdf_lines(data)
     if document_format == "document" and suffix in FORMATS:
         return _text_lines(source, _document_text(data))
     raise RetrievalDenied("choose the approved format matching the source extension")
@@ -210,7 +235,22 @@ def _citation(path, line, body, checksum, verified):
         message = json.loads(body)
         result["text"] = message["text"]
         result["chat"] = {name: message[name] for name in ("role", "timestamp")}
+    elif path.lower().endswith(PDF_SUFFIX):
+        extracted = json.loads(body)
+        result["text"] = extracted["text"]
+        result["pdf"] = {name: extracted[name] for name in ("page", "row")}
     return result
+
+
+ELIGIBLE_SOURCES = """
+    SELECT d.source_id, d.path, c.checksum, p.verified_at
+    FROM knowledge_documents d
+    JOIN provenance p ON p.source_id=d.source_id
+    JOIN provenance_checksums c ON c.source_id=d.source_id
+    WHERE d.owner_id=? AND p.owner_id=?
+      AND (p.access_level='public' OR (?='internal' AND p.access_level='internal'))
+      AND p.verified_at<=? AND unixepoch(?)<unixepoch(p.verified_at)+p.retention_days*86400
+"""
 
 
 class LocalRetrieval:
@@ -317,6 +357,9 @@ class LocalRetrieval:
         return revision
 
     def search(self, query, *, owner_id, clearance, limit=10):
+        return self._search_at(query, owner_id, clearance, limit, self._now())
+
+    def _search_at(self, query, owner_id, clearance, limit, now, *, approved=None):
         _identity(owner_id, clearance)
         if not isinstance(query, str) or not 1 <= len(query) <= MAX_QUERY_CHARS or type(limit) is not int or not 1 <= limit <= 25:
             raise RetrievalDenied("invalid search parameters")
@@ -324,21 +367,27 @@ class LocalRetrieval:
         if not 1 <= len(terms) <= 8:
             raise RetrievalDenied("search requires one to eight terms")
         placeholders = ",".join("?" for _ in terms)
-        now = self._now()
+        scope_cte = ""
+        scope_join = ""
+        scope_args = ()
+        if approved is not None:
+            scope_cte = """
+                , approved AS MATERIALIZED (
+                    SELECT json_extract(value, '$[0]') AS path,
+                           json_extract(value, '$[1]') AS line,
+                           json_extract(value, '$[2]') AS revision
+                    FROM json_each(?)
+                )
+            """
+            scope_join = "JOIN approved a ON a.path=e.path AND a.revision=e.checksum AND a.line="
+            scope_args = (json.dumps(approved),)
         # Each line is a retrieval unit. One SQLite snapshot supplies the eligible
         # corpus and its matches. Query terms still must occur on the cited line.
         rows = self.db.execute(f"""
-            WITH eligible AS MATERIALIZED (
-                SELECT d.source_id, d.path, c.checksum, p.verified_at
-                FROM knowledge_documents d
-                JOIN provenance p ON p.source_id=d.source_id
-                JOIN provenance_checksums c ON c.source_id=d.source_id
-                WHERE d.owner_id=? AND p.owner_id=?
-                  AND (p.access_level='public' OR (?='internal' AND p.access_level='internal'))
-                  AND p.verified_at<=? AND unixepoch(?)<unixepoch(p.verified_at)+p.retention_days*86400
-            ), hits AS MATERIALIZED (
+            WITH eligible AS MATERIALIZED ({ELIGIBLE_SOURCES}) {scope_cte}, hits AS MATERIALIZED (
                 SELECT t.source_id, t.line, t.term
                 FROM eligible e JOIN knowledge_tokens t ON t.source_id=e.source_id
+                {scope_join + "t.line" if scope_join else ""}
                 WHERE t.term IN ({placeholders})
             ), matches AS (
                 SELECT source_id, line FROM hits GROUP BY source_id, line HAVING COUNT(*)=?
@@ -349,6 +398,7 @@ class LocalRetrieval:
             ), lengths AS MATERIALIZED (
                 SELECT omega_term_count(omega_line_text(e.path, l.body)) AS token_count
                 FROM eligible e JOIN knowledge_lines l ON l.source_id=e.source_id
+                {scope_join + "l.line" if scope_join else ""}
             ), corpus AS (
                 SELECT COUNT(*) AS size, AVG(token_count) AS average_length
                 FROM lengths WHERE token_count>0
@@ -360,7 +410,7 @@ class LocalRetrieval:
             CROSS JOIN corpus c CROSS JOIN frequencies f
             ORDER BY omega_bm25_score(omega_line_text(e.path, l.body), c.size, c.average_length, f.distribution) DESC,
                      e.path COLLATE BINARY, l.line LIMIT ?
-        """, (owner_id, owner_id, clearance, now, now, *terms, len(terms), limit))
+        """, (owner_id, owner_id, clearance, now, now, *scope_args, *terms, len(terms), limit))
         return [_citation(*row) for row in rows]
 
     def forget(self, path, *, owner_id, clearance):
@@ -413,7 +463,7 @@ def main():
     ingest.add_argument("--root", type=Path, required=True)
     ingest.add_argument("--path", required=True)
     ingest.add_argument("--sha256", required=True)
-    ingest.add_argument("--format", choices=("document", "chat-jsonl"), default="document")
+    ingest.add_argument("--format", choices=("document", "chat-jsonl", "pdf"), default="document")
     ingest.add_argument("--access-level", choices=LEVELS, required=True)
     ingest.add_argument("--retention-days", type=int, default=30)
     search = actions.add_parser("search")

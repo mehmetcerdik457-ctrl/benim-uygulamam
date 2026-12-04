@@ -18,6 +18,7 @@ from typing import Any
 
 import owner_auth_v1
 import provider_registry
+import local_metrics
 import urllib.parse
 
 VERSION = "0.1.0"
@@ -209,8 +210,10 @@ def _openai_config():
     return provider_registry.openai_key(), DEFAULT_MODEL, ALLOWED_MODELS
 
 
-def connector_status():
-    return _provider_registry.describe(openai_model=DEFAULT_MODEL, openai_allowlist=ALLOWED_MODELS)
+def connector_status(*, include_metrics=False):
+    return _provider_registry.describe(
+        openai_model=DEFAULT_MODEL, openai_allowlist=ALLOWED_MODELS, include_metrics=include_metrics,
+    )
 
 
 def _owner_local(message, attachments, model):
@@ -431,6 +434,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
+        if path == local_metrics.PATH:
+            if self.server.server_address[0] != "127.0.0.1" or not self._local_operator_request(path):
+                self._send(403, {"error": "LOCAL_CONSOLE_ONLY"})
+                return
+            body = local_metrics.render(connector_status(include_metrics=True))
+            self.send_response(200)
+            self.send_header("Content-Type", local_metrics.CONTENT_TYPE)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/api/local/connectors":
             if not self._local_operator_request(path):
                 self._send(403, {"error": "LOCAL_CONSOLE_ONLY"})
@@ -673,11 +689,16 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def log_message(self, fmt: str, *args: Any) -> None:
+        if getattr(self, "path", "").split("?", 1)[0] == local_metrics.PATH:
+            return
         print("HTTP " + (fmt % args), flush=True)
 
 
 def main() -> None:
     port = int(os.getenv("PORT", "8080"))
+    bind = os.getenv("OMEGA_BACKEND_BIND", "0.0.0.0")
+    if bind not in ("0.0.0.0", "127.0.0.1"):
+        raise SystemExit("OMEGA_BACKEND_BIND must be 0.0.0.0 or 127.0.0.1")
     print(
         json.dumps(
             {
@@ -691,7 +712,7 @@ def main() -> None:
         ),
         flush=True,
     )
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+    ThreadingHTTPServer((bind, port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from backend.hybrid_embedding import DIMENSIONS, E5Embedding, MODEL_ID
-from backend.hybrid_retrieval import (
+from backend.postgres_hybrid_retrieval import (
     HybridRetrieval, QdrantVectors, RetrievalDenied, _local_config, _read_approved_file, _read_private_json,
     _vector, migrate,
 )

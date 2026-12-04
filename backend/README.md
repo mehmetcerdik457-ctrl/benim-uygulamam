@@ -56,4 +56,12 @@ Onaylı ve hassas bilgi içermeyen bir sohbeti UTF-8 `.jsonl` dosyasıyla aktara
 {"role":"user","timestamp":"2026-11-28T16:52:00Z","text":"Çevrimdışı kurulum nasıl çalışır?"}
 ```
 
-Yukarıdaki `ingest` komutunda sohbet dosyasını ve onaylanmış SHA-256 özetini verip `--format chat-jsonl` ekleyin. Arama ileti metnini sıralar ve özgün dosya satırıyla birlikte rolü ve zamanı döndürür. Geçersiz veya tanınan sır biçimi içeren tek ileti, aktarımın tamamını geri çevirir. PDF ve semantik yeniden sıralama için ayrı bileşenler gerekir.
+Yukarıdaki `ingest` komutunda sohbet dosyasını ve onaylanmış SHA-256 özetini verip `--format chat-jsonl` ekleyin. Arama ileti metnini sıralar ve özgün dosya satırıyla birlikte rolü ve zamanı döndürür. Geçersiz veya tanınan sır biçimi içeren tek ileti, aktarımın tamamını geri çevirir.
+
+### Yerel PDF metni
+
+Metin katmanı bulunan onaylı bir `.pdf` dosyasını aktarırken `ingest` komutuna `--format pdf` ekleyin. Kaynak dosyanın SHA-256 özeti ayrıştırmadan önce doğrulanır. Sonuç, çıkarılan metin katmanındaki sayfa ve satır numarasını taşır.
+
+Bu seçenek Linux sistemindeki `/usr/bin/pdftotext` (Poppler), `bubblewrap` ve `prlimit` araçlarını kullanır. İzole işlem dosyayı standart girdiden alır. Ağ arayüzleri, çalışma alanı ve kullanıcı dizini işlemden yalıtılır. Yalıtım başlatılamazsa aktarım durur. İşlem 128 KiB giriş, 32 sayfa, 128 KiB çıktı, 384 MiB adres alanı, 3 saniye CPU süresi ve 8 saniye toplam süre sınırlarına tabidir. Çıktıdaki tanınan sır biçimleri aktarımı durdurur. Taranmış görüntülerin metne çevrilmesi için ayrı OCR gerekir.
+
+Yerel doğrulama Debian 13 üzerinde sistem paketleri `poppler-utils 25.03.0-5+deb13u4`, `bubblewrap 0.12.0-1~deb13u1` ve `util-linux 2.41.5-0+deb13u1` ile yapıldı.

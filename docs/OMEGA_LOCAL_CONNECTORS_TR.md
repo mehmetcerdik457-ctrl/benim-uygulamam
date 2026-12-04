@@ -18,3 +18,24 @@ ve başka bir sağlayıcıya aktarılmaz. `auto` mevcut yerel rotayı öncelikle
 Önceden izin verilmiş dış sağlayıcı seçimi geçerli imzalı onayla yapılır.
 Mevcut OpenAI ve Owner istemci sözleşmeleri kendi girişlerini kullanmaya devam
 eder. Doğrulama için çevrimdışı yerel profili `sh verify.sh` ile sınayın.
+
+## Prometheus ölçümleri
+
+`sh start.sh --local` ile başlayan çevrimdışı konsol, aynı cihazda
+`/api/local/metrics` yolunu Prometheus metin biçiminde sunar.
+
+```sh
+curl --fail http://127.0.0.1:8765/api/local/metrics
+```
+
+Yetkili sağlayıcı çağrılarını aynı makinede gözlemek için standart backend
+girişini `OMEGA_BACKEND_BIND=127.0.0.1 sh start.sh` ile başlatın. Bu kullanımda
+varsayılan port 8080, Prometheus toplama yolu `/api/local/metrics` olur.
+Ölçüm ucu doğrudan loopback bağlaması ve yerel Host başlığı gerektirir.
+Yayımlanan backend uçlarına veya ters vekile eklenmemelidir.
+
+Ölçümler, işlem çalışma süresini ve sabit sağlayıcılar için yapılandırma,
+gözlem durumu, eşzamanlı çağrı, tamamlanmış çağrı, kapasite reddi ve
+toplam çağrı süresini gösterir. Etiketler yalnızca sabit sağlayıcı ve sonuç
+değerleridir. Scrape yerel belleği okur. Sayaçlar işlem yeniden başladığında
+sıfırlanır.
