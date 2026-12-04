@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - 'scripts/omega_deployment_attestation.py'
+      - 'evidence/omega-100-acceptance.json'
+      - 'scripts/omega_acceptance_gate.py'
+      - '.github/workflows/omega-pg18-restore.yml'
       - 'scripts/omega_signed_deployment_receipt.py'
       - 'tests/test_omega_signed_deployment_receipt.py'
       - 'scripts/omega_verify_local_bundle.py'
@@ -13,6 +16,9 @@ on:
   pull_request:
     paths:
       - 'scripts/omega_deployment_attestation.py'
+      - 'evidence/omega-100-acceptance.json'
+      - 'scripts/omega_acceptance_gate.py'
+      - '.github/workflows/omega-pg18-restore.yml'
       - 'scripts/omega_signed_deployment_receipt.py'
       - 'tests/test_omega_signed_deployment_receipt.py'
       - 'scripts/omega_verify_local_bundle.py'
