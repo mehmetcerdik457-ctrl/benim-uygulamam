@@ -19,7 +19,8 @@ omega_connect_local "$root"
 partial="$(mktemp -- "$out_dir/.omega-dump.XXXXXXXX")"
 trap 'rm -f -- "$partial"' EXIT
 omega_db_exec pg_dump --no-password --host=/var/run/postgresql --port=5432 \
-    --username=omega_bootstrap --dbname=omega_local --schema=schema4 --format=custom > "$partial"
+    --username=omega_bootstrap --dbname=omega_local --schema=schema4 --format=custom \
+    | python3 -I "$root/scripts/omega_archive_snapshot.py" stream > "$partial"
 omega_validate_dump "$partial"
 ln -T -- "$partial" "$archive" || omega_fail "Arşiv yayımlanamadı: $archive"
 printf 'Yedek hazır. SHA-256 doğrulaması\n'

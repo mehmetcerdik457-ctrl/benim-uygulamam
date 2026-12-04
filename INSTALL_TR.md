@@ -47,7 +47,9 @@ adımlardır. Bu kurulum için fiziksel Samsung cihaz süresi ölçülmedi.
 Kurulu oturumu `sh stop.sh` ile kapatın. Önceden sakladığınız sürümün
 `SHA256SUMS.txt` dosyasının SHA-256 değerini güvenilir teslim kaydından alın.
 `sh rollback.sh /tam/yol/eski/PROJECT-OMEGA-FINAL DEĞER` komutu eski paketin
-içeriğini doğrular ve yerel konsolu o dizinden başlatır. Ardından
+manifestini ve dosya özetlerini doğrular. Yerel konsolu doğrulanan dosyaların
+özel bir geçici kopyasından başlatır. Yalnız doğrulama için komutun sonuna
+`--verify-only` ekleyin. Ardından
 `sh verify.sh` çalıştırın. Bu işlem PostgreSQL ve Android sürümlerini kapsamaz.
 
 Yerel PostgreSQL yedek ve geri yükleme komutları, yalnızca ayrı Compose
@@ -63,6 +65,10 @@ Bu prova Git geçmişi bulunan çalışma ağacında çalışır.
 
 Seçilmiş Markdown, JSON ve metin dosyalarında yerel arama ve satır kaynakları
 için [belge dizini komutlarına](backend/README.md) bakın.
+
+PostgreSQL, Qdrant ve yerel çok dilli E5 ile karma arama isteğe bağlı bir
+kurulumdur. Kurulum ve doğrulama komutları
+[PostgreSQL karma arama kılavuzunda](docs/OMEGA_POSTGRES_HYBRID_RETRIEVAL_TR.md) yer alır.
 
 Bağlantı durumlarını ve istek sınırlarını
 [yerel sağlayıcı kaydı](docs/OMEGA_LOCAL_CONNECTORS_TR.md) açıklar.
