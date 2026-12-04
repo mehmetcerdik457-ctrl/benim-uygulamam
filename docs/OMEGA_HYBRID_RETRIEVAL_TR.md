@@ -53,3 +53,5 @@ Sabitlenmiş ve yerel CPU'da ölçülmüş MiniLM ile vektör oluşturmak için
 [model kurulumunu](../local-model/README.md) kullanın. Arşivdeki sentetik
 değerlendirme paketi, farklı dillerdeki kaynak ve sorgu eşleşmelerini
 yeniden incelemek için kullanılabilir.
+
+PostgreSQL/Qdrant/E5 opt-in profili ayrı çalışır: [Qdrant profili](OMEGA_HYBRID_QDRANT_TR.md).
