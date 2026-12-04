@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from backend.metadata import MetadataStore
+from backend.pdf_text import PdfDenied, extract_pages
 
 MAX_DOCUMENT_BYTES = 128 * 1024
 MAX_DOCUMENTS = 500
@@ -23,6 +24,8 @@ MAX_INDEX_TERMS = 8192
 MAX_QUERY_CHARS = 256
 FORMATS = {".md", ".markdown", ".json", ".txt"}
 CHAT_SUFFIX = ".jsonl"
+PDF_SUFFIX = ".pdf"
+STRUCTURED_SUFFIXES = (CHAT_SUFFIX, PDF_SUFFIX)
 CHAT_SCHEMA = "omega.chat-export.v1"
 CHAT_ROLES = {"user", "assistant", "system"}
 UTC_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
@@ -54,7 +57,7 @@ def _source_path(path):
         or not candidate.parts
         or any(part.startswith(".") for part in candidate.parts)
         or any(char in path for char in ("\\", ":", "\x00", "\n", "\r"))
-        or candidate.suffix.lower() not in FORMATS | {CHAT_SUFFIX}
+        or candidate.suffix.lower() not in FORMATS | set(STRUCTURED_SUFFIXES)
     ):
         raise RetrievalDenied("invalid document path")
     return candidate
@@ -76,7 +79,7 @@ def _term_count(text):
 
 
 def _line_text(path, body):
-    return json.loads(body)["text"] if path.lower().endswith(CHAT_SUFFIX) else body
+    return json.loads(body)["text"] if path.lower().endswith(STRUCTURED_SUFFIXES) else body
 
 
 def _bm25_score(text, corpus_size, average_length, document_frequencies):
@@ -193,11 +196,33 @@ def _chat_lines(text):
     return rows
 
 
+def _pdf_lines(data):
+    try:
+        pages = extract_pages(data)
+    except PdfDenied as error:
+        raise RetrievalDenied(str(error)) from None
+    rows = []
+    lines_examined = 0
+    for page_number, page in enumerate(pages, 1):
+        _check_indexable_text(page)
+        lines = page.splitlines()
+        lines_examined += len(lines)
+        if lines_examined > MAX_LINES or any(len(line) > MAX_LINE_CHARS for line in lines):
+            raise RetrievalDenied("PDF line limit exceeded")
+        for row_number, text in enumerate(lines, 1):
+            if text.strip():
+                body = json.dumps(dict(page=page_number, row=row_number, text=text), ensure_ascii=False)
+                rows.append((len(rows) + 1, body, text))
+    return rows
+
+
 def _document_lines(path, data, document_format):
     source = _source_path(path)
     suffix = source.suffix.lower()
     if document_format == "chat-jsonl" and suffix == CHAT_SUFFIX:
         return _chat_lines(_document_text(data))
+    if document_format == "pdf" and suffix == PDF_SUFFIX:
+        return _pdf_lines(data)
     if document_format == "document" and suffix in FORMATS:
         return _text_lines(source, _document_text(data))
     raise RetrievalDenied("choose the approved format matching the source extension")
@@ -210,6 +235,10 @@ def _citation(path, line, body, checksum, verified):
         message = json.loads(body)
         result["text"] = message["text"]
         result["chat"] = {name: message[name] for name in ("role", "timestamp")}
+    elif path.lower().endswith(PDF_SUFFIX):
+        extracted = json.loads(body)
+        result["text"] = extracted["text"]
+        result["pdf"] = {name: extracted[name] for name in ("page", "row")}
     return result
 
 
@@ -434,7 +463,7 @@ def main():
     ingest.add_argument("--root", type=Path, required=True)
     ingest.add_argument("--path", required=True)
     ingest.add_argument("--sha256", required=True)
-    ingest.add_argument("--format", choices=("document", "chat-jsonl"), default="document")
+    ingest.add_argument("--format", choices=("document", "chat-jsonl", "pdf"), default="document")
     ingest.add_argument("--access-level", choices=LEVELS, required=True)
     ingest.add_argument("--retention-days", type=int, default=30)
     search = actions.add_parser("search")
