@@ -54,3 +54,54 @@ jobs:
           assert result['production_admission'] == 'DENIED_UNVERIFIED_ATTESTATION'
           print('PREFLIGHT_DENY_ONLY=PASS')
           PY
+
+  hosted-source-bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Build exact-source hosted candidate and verify reproducibility
+        shell: bash
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          source="$(git rev-parse HEAD)"
+          test "$source" = "$EXPECTED_SOURCE"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          mkdir -p "$work/unpacked" hosted_bundle_evidence
+          bundle="$PWD/hosted_bundle_evidence/omega-hosted-source.tar.gz"
+          # Explicit source allowlist: no environment, account data, keys or database.
+          files=(backend/hosted_server.py backend/server.py backend/owner_auth_v1.py scripts/predeploy_gate.py requirements.txt)
+          for path in "${files[@]}"; do
+            test "$(git ls-tree "$source" -- "$path" | cut -d' ' -f1)" = 100644 || test "$(git ls-tree "$source" -- "$path" | cut -d' ' -f1)" = 100755
+          done
+          git archive --format=tar "$source" -- "${files[@]}" | gzip -n > "$bundle"
+          git archive --format=tar "$source" -- "${files[@]}" | gzip -n > "$work/repeated.tar.gz"
+          cmp "$bundle" "$work/repeated.tar.gz"
+          tar -xzf "$bundle" -C "$work/unpacked"
+          for path in "${files[@]}"; do
+            git show "$source:$path" | cmp - "$work/unpacked/$path"
+          done
+          python -m pip install --disable-pip-version-check -r "$work/unpacked/requirements.txt"
+          (cd "$work/unpacked" && python scripts/predeploy_gate.py) | tee hosted_bundle_evidence/smoke.log
+          grep -Fx 'OMEGA hosted preflight: 6/6 PASS (no provider calls)' hosted_bundle_evidence/smoke.log
+          printf '%s\n' "$source" > hosted_bundle_evidence/source_commit.txt
+          printf '%s\n' 'scope=hosted-source-only; credential-free local smoke; no deployment or production acceptance' > hosted_bundle_evidence/scope.txt
+          (cd hosted_bundle_evidence && sha256sum omega-hosted-source.tar.gz smoke.log source_commit.txt scope.txt > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt && cat SHA256SUMS.txt)
+          echo OMEGA_EXACT_HOSTED_SOURCE_BUNDLE=PASS
+      - name: Upload candidate source bundle and test evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omega-hosted-source-candidate
+          path: hosted_bundle_evidence/
+          if-no-files-found: error
+          retention-days: 14
