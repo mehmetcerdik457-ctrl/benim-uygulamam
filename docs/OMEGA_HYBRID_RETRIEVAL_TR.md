@@ -48,3 +48,8 @@ Kaynak metni güvenilmeyen içerik olarak işaretlenir. Kaynak unutulursa,
 süresi dolarsa veya yeni sürümle değiştirilirse önceki vektör satırı
 sonuçlardan çıkar. Vektör dosyaları operatörün kendi saklama politikasına
 tabidir. Yerel temel BM25 komutu `python -m backend.retrieval` ile açılır.
+
+Sabitlenmiş ve yerel CPU'da ölçülmüş MiniLM ile vektör oluşturmak için
+[model kurulumunu](../local-model/README.md) kullanın. Arşivdeki sentetik
+değerlendirme paketi, farklı dillerdeki kaynak ve sorgu eşleşmelerini
+yeniden incelemek için kullanılabilir.

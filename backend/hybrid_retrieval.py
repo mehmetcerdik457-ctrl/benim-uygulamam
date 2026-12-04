@@ -22,7 +22,8 @@ MAX_SCOPE_BYTES = 128 * 1024
 MAX_VECTOR_BYTES = 8 * 1024 * 1024
 CANDIDATES = 25
 RRF_OFFSET = 60
-IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
+DOCUMENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
 REVISION = re.compile(r"[a-f0-9]{40}")
 
 
@@ -73,7 +74,7 @@ def _scope_index(scope, query, owner_id, clearance):
     for entry in documents:
         _object(entry, ("id", "path", "line", "revision", "text_sha256"), "invalid hybrid citation")
         _source_path(entry["path"])
-        if (not _matches(IDENTIFIER, entry["id"]) or type(entry["line"]) is not int
+        if (not _matches(DOCUMENT_ID, entry["id"]) or type(entry["line"]) is not int
                 or not 1 <= entry["line"] <= MAX_LINES
                 or not _matches(DIGEST, entry["revision"]) or not _matches(DIGEST, entry["text_sha256"])):
             raise RetrievalDenied("invalid hybrid citation")
@@ -103,7 +104,7 @@ def _embeddings(bundle, approved):
     model = _object(bundle["model"], ("id", "revision", "dimension", "normalization"),
                     "invalid embedding model identity")
     dim = model["dimension"]
-    if (not _matches(IDENTIFIER, model["id"]) or not _matches(REVISION, model["revision"])
+    if (not _matches(MODEL_ID, model["id"]) or not _matches(REVISION, model["revision"])
             or type(dim) is not int or not 1 <= dim <= MAX_DIMENSION or model["normalization"] != "l2"):
         raise RetrievalDenied("invalid embedding model identity")
     query = _object(bundle["query"], ("vector",), "invalid query vector")
