@@ -127,6 +127,8 @@ jobs:
           name="omega-hosted-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           image="omega-hosted-candidate:$source"
           cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then docker logs "$name" 2>&1 || true; fi
             docker rm -f "$name" >/dev/null 2>&1 || true
             docker image rm "$image" >/dev/null 2>&1 || true
             rm -rf "$work"
@@ -138,6 +140,9 @@ jobs:
             test "$(git ls-tree "$source" -- "$path" | cut -d' ' -f1)" = 100644 || test "$(git ls-tree "$source" -- "$path" | cut -d' ' -f1)" = 100755
           done
           git archive "$source" -- "${files[@]}" | tar -xf - -C "$work/context"
+          # Archive extraction inherits restrictive umask; image source must be readable by UID 10001.
+          chmod 0755 "$work/context/backend"
+          chmod 0644 "$work/context/backend/"*.py "$work/context/requirements.txt"
           docker pull python:3.12-slim
           base="$(docker image inspect python:3.12-slim --format '{{index .RepoDigests 0}}')"
           test -n "$base"
