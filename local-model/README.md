@@ -1,5 +1,13 @@
 # Yerel Qwen aday değerlendirmesi
 
+## SmolLM2 CPU ve tarayıcı doğrulaması
+
+Komutları `local-model/` dizininde çalıştırın. İlk kurulum için `npm ci --ignore-scripts --no-audit --no-fund` çalıştırın. İlk model indirmesini `OMEGA_SMOLLM_DOWNLOAD=1 node build.mjs` ile başlatın. Sonraki çalıştırmalarda `node build.mjs` mevcut dosyaları sabit boyut ve SHA-256 değerleriyle doğrular.
+
+`node proof.mjs` aynı doğrulanmış dosyalarla CPU çıkarımını, iki aşamalı seçenekli planlama görevini ve Türkçe/İngilizce örnekleri çalıştırır. `npx playwright install chromium` sonrasında `node locale-proof.mjs` ve `node browser-proof.mjs` ile tarayıcı doğrulamasını çalıştırın. `evidence/` altındaki CPU ve tarayıcı raporlarının SHA-256 değerleri ayrı ayrı doğrulanabilir.
+
+## Qwen aday modeli
+
 Komutları `local-model/` dizininde çalıştırın. Gereken Node bağımlılıklarını `npm install --ignore-scripts --no-audit --no-fund` ile kurun. Daha önce doğrulanmış bir kopyadan değerlendirme yapmak için model dosyalarının bulunduğu dizini belirtin. Dizinde `config.json` ve `onnx/model_q4.onnx` dahil `candidate-assets.mjs` dosyasında listelenen tüm varlıklar bulunmalıdır.
 
 ```sh

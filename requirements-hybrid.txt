@@ -1,0 +1,4 @@
+# Optional local hybrid retrieval. Model data is verified separately at runtime.
+onnxruntime==1.23.2
+psycopg[binary]==3.2.9
+tokenizers==0.22.1

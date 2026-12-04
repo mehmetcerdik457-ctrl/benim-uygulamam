@@ -2,15 +2,18 @@
 import { pipeline, env, LogitsProcessor, LogitsProcessorList } from '@huggingface/transformers';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { resolve, sep } from 'node:path';
 import assert from 'node:assert/strict';
 import { advisoryMessages, scoreAnswer } from './bilingual-quality.mjs';
 import { beginCpuMeasurement, cpuRuntimeProfile } from './runtime-profile.mjs';
-const model='onnx-community/SmolLM2-135M-Instruct-ONNX-MHA';
-const revision='5b6682c7c9df18f004bfb7e635cba3f3d98537d8';
-env.allowLocalModels=false;
-env.remoteHost='https://huggingface.co/';
-env.cacheDir='.model-cache';
-const generator=await pipeline('text-generation',model,{revision,dtype:'q4',device:'cpu'});
+import { model, revision, verifyModelAssets } from './model-assets.mjs';
+const modelDirectory=resolve('public/models');
+const manifest=await verifyModelAssets(modelDirectory);
+env.allowLocalModels=true;
+env.allowRemoteModels=false;
+env.useFSCache=false;
+env.localModelPath=modelDirectory+sep;
+const generator=await pipeline('text-generation',model,{revision,dtype:'q4',device:'cpu',local_files_only:true});
 async function infer(message){
  const t=Date.now();
  const result=await generator([{role:'user',content:message}],{max_new_tokens:32,do_sample:false,return_full_text:false});
@@ -88,6 +91,7 @@ const steps=validatePlan(planner.text);
 const reviewer=await choose('Review this advisory plan: '+planner.text+'\nChoose useful feedback. Do not claim execution.',reviews);
 assert.match(reviewer.text,/no file access was performed/i);
 const evidence={model,revision,dtype:'q4',runtime:'CPU',source:'local_weights',providerApiCalls:0,chat,task:{mode:'bounded_model_choice_advisory_two_stage',freeFormPlanningVerified:false,planner:{...planner,steps},reviewer,externalActions:0}};
+evidence.modelAssets=manifest.files;
 // OMEGA-049: small, fixed bilingual quality/performance probe, not a production benchmark.
 const fixtures=[
  {id:'en-capital',language:'en',prompt:'What is the capital of France? Answer only with the city name.',expected:'Paris'},
@@ -158,6 +162,7 @@ evidence.strategyResources={baseline:baselineResources,fewShot:candidateResource
 console.log('OMEGA_BILINGUAL_COMPARISON '+JSON.stringify(evidence.qualityComparison));
 
 await mkdir('evidence',{recursive:true});
+await verifyModelAssets(modelDirectory);
 const payload=JSON.stringify(evidence,null,2)+'\n';
 await writeFile('evidence/local-model.json',payload);
 await writeFile('evidence/SHA256SUMS.txt',createHash('sha256').update(payload).digest('hex')+'  local-model.json\n');
