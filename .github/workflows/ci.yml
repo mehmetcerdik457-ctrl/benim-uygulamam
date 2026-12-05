@@ -22,8 +22,7 @@ jobs:
     uses: ./.github/workflows/omega-local-embedding.yml
 
   metadata-regression:
-    # Use a separate runner profile for genuine namespace tests; never relax sandbox flags.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
