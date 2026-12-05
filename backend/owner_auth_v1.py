@@ -1,5 +1,6 @@
 """OMEGA Owner v1: dual P-256 signature gate. No enrollment on this public endpoint."""
 import base64
+from contextlib import closing
 import hashlib
 import os
 import re
@@ -89,7 +90,7 @@ def authorize(headers, raw, method="POST", path=PATH, now=None):
         if not db_path.is_absolute() or not db_path.parent.is_dir():
             return False, "OWNER_AUTH_STORE_UNAVAILABLE"
         # Never trust in-process caches for replay protection; transaction + unique PK.
-        with sqlite3.connect(str(db_path), timeout=3) as db:
+        with closing(sqlite3.connect(str(db_path), timeout=3)) as db, db:
             db.execute("PRAGMA busy_timeout=3000")
             db.execute("CREATE TABLE IF NOT EXISTS owner_nonce_v1 (nonce TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)")
             db.execute("BEGIN IMMEDIATE")

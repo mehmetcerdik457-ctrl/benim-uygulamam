@@ -401,6 +401,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, {**result,"request_id":request_id,"contract":"OMEGA-OWNER-API-V1"}, request_id)
             return
+        if payload.get("allow_external") is not True:
+            self._send(403, {"error": "EXTERNAL_CONSENT_REQUIRED", "request_id": request_id}, request_id)
+            return
         if not configured():
             self._send(503, {"error": "PROVIDER_NOT_CONFIGURED", "request_id": request_id}, request_id)
             return
