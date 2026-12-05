@@ -5,10 +5,11 @@ Server-side bridge for the existing PWA contract.
 ## Endpoints
 - GET /api/health
 - GET /api/providers
-- GET /api/models
+- GET /api/models (retired: 410; no upstream call)
 - GET /api/vault/status
 - GET /api/owner/status
-- POST /api/chat
+- POST /api/chat (retired: 410; no upstream call)
+- POST /api/v1/owner/chat (dual P-256 signatures, replay protection, explicit `allow_external: true` for remote calls)
 - POST /api/research (fail-closed until P3)
 
 ## Secrets
@@ -23,7 +24,8 @@ OPENAI_MODEL defaults to gpt-5.6-luna. Allowed models are controlled with OPENAI
 - provider allowlist
 - provider errors do not leak response bodies
 - no API key in browser/PWA
-- research and owner auth remain fail-closed until their dedicated phases
+- hosted profile exposes only liveness and the signed Owner route; legacy unsigned routes must not be used
+- rollback to an older unsigned provider route is not permitted
 
 ## Yerel belge arama
 
