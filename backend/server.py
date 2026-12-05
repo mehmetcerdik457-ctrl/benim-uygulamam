@@ -508,34 +508,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/models":
-            if not configured():
-                self._send(503, {"error": "PROVIDER_NOT_CONFIGURED"})
-                return
-            try:
-                with _provider_registry.request("openai", _openai_config(), "models"):
-                    live_ids = fetch_openai_model_ids()
-            except provider_registry.ProviderBusy:
-                self._send(429, {"error": "PROVIDER_BUSY"})
-                return
-            except urllib.error.HTTPError as exc:
-                self._send(502, {"error": "MODEL_LIST_UPSTREAM_ERROR", "upstream_status": exc.code})
-                return
-            except (urllib.error.URLError, TimeoutError):
-                self._send(504, {"error": "MODEL_LIST_TIMEOUT"})
-                return
-            except (ValueError, RuntimeError):
-                self._send(502, {"error": "MODEL_LIST_UNAVAILABLE"})
-                return
-
-            allowed_live = sorted(set(ALLOWED_MODELS) & live_ids)
-            self._send(
-                200,
-                {
-                    "default": DEFAULT_MODEL if DEFAULT_MODEL in allowed_live else None,
-                    "allowed": allowed_live,
-                    "unavailable_allowed": sorted(set(ALLOWED_MODELS) - live_ids),
-                },
-            )
+            self._send(410, {"error": "LEGACY_ROUTE_DISABLED"})
             return
 
         if path == "/api/vault/status":
@@ -585,111 +558,11 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
 
-        if path != "/api/chat":
-            self._send(404, {"error": "NOT_FOUND", "request_id": request_id}, request_id)
+        if path == "/api/chat":
+            self.close_connection = True
+            self._send(410, {"error": "LEGACY_ROUTE_DISABLED", "request_id": request_id}, request_id)
             return
-
-        key = client_key(self.headers, self.client_address[0])
-        if not rate_allowed(key):
-            self._send(
-                429,
-                {
-                    "error": "RATE_LIMITED",
-                    "message": "Too many requests.",
-                    "request_id": request_id,
-                },
-                request_id,
-            )
-            return
-
-        try:
-            body = self._read_json()
-        except OverflowError:
-            self._send(413, {"error": "BODY_TOO_LARGE", "request_id": request_id}, request_id)
-            return
-        except ValueError as exc:
-            self._send(400, {"error": str(exc), "request_id": request_id}, request_id)
-            return
-
-        provider = body.get("provider")
-        if provider not in (None, "", "openai"):
-            self._send(
-                409,
-                {
-                    "error": "PROVIDER_NOT_CONFIGURED",
-                    "message": "Requested provider is not configured.",
-                    "request_id": request_id,
-                },
-                request_id,
-            )
-            return
-
-        if not configured():
-            self._send(
-                503,
-                {
-                    "error": "PROVIDER_NOT_CONFIGURED",
-                    "message": "OpenAI provider is not configured.",
-                    "request_id": request_id,
-                },
-                request_id,
-            )
-            return
-
-        message = body.get("message")
-        if not isinstance(message, str) or not message.strip():
-            self._send(400, {"error": "MESSAGE_REQUIRED", "request_id": request_id}, request_id)
-            return
-        message = message.strip()
-        if len(message) > MAX_MESSAGE_CHARS:
-            self._send(413, {"error": "MESSAGE_TOO_LARGE", "request_id": request_id}, request_id)
-            return
-
-        attachments = body.get("attachments", [])
-        if attachments is None:
-            attachments = []
-        if not isinstance(attachments, list):
-            self._send(400, {"error": "ATTACHMENTS_MUST_BE_ARRAY", "request_id": request_id}, request_id)
-            return
-
-        try:
-            with _provider_registry.request("openai", _openai_config(), "chat"):
-                reply, model = call_openai(message, attachments)
-        except provider_registry.ProviderBusy:
-            self._send(429, {"error": "PROVIDER_BUSY", "request_id": request_id}, request_id)
-            return
-        except urllib.error.HTTPError as exc:
-            print(f"UPSTREAM_HTTP_ERROR request_id={request_id} status={exc.code}", flush=True)
-            self._send(
-                502,
-                {
-                    "error": "UPSTREAM_PROVIDER_ERROR",
-                    "upstream_status": exc.code,
-                    "request_id": request_id,
-                },
-                request_id,
-            )
-            return
-        except (urllib.error.URLError, TimeoutError) as exc:
-            print(f"UPSTREAM_NETWORK_ERROR request_id={request_id} type={type(exc).__name__}", flush=True)
-            self._send(504, {"error": "UPSTREAM_TIMEOUT", "request_id": request_id}, request_id)
-            return
-        except Exception as exc:
-            # Exception text may contain provider or credential details.
-            print(f"CHAT_ERROR request_id={request_id} code=UPSTREAM_PROVIDER_ERROR", flush=True)
-            self._send(502, {"error": "UPSTREAM_PROVIDER_ERROR", "request_id": request_id}, request_id)
-            return
-
-        self._send(
-            200,
-            {
-                "text": reply,
-                "provider": "openai",
-                "model": model,
-                "request_id": request_id,
-            },
-            request_id,
-        )
+        self._send(404, {"error": "NOT_FOUND", "request_id": request_id}, request_id)
 
     def log_message(self, fmt: str, *args: Any) -> None:
         if getattr(self, "path", "").split("?", 1)[0] == local_metrics.PATH:

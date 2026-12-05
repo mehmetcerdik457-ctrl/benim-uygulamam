@@ -15,33 +15,21 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 import server
+from test_backend_owner_v1 import gate, signed_headers
 
 
-@pytest.fixture
-def backend_url(monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "OMEGA_TEST_ONLY_NOT_A_REAL_KEY")
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{httpd.server_port}"
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
-        thread.join(timeout=2)
-
-
-def post_chat(url, attachments_json):
+def post_chat(gate, attachments_json):
+    url, owner, device = gate
     body = (
-        '{"message":"hello","attachments":'
+        '{"message":"hello","allow_external":true,"attachments":'
         + attachments_json
         + "}"
     ).encode("utf-8")
     req = urllib.request.Request(
-        url + "/api/chat",
+        url + "/api/v1/owner/chat",
         data=body,
         method="POST",
-        headers={"Content-Type": "application/json"},
+        headers=signed_headers(owner, device, body),
     )
     try:
         with urllib.request.urlopen(req, timeout=2) as response:
@@ -53,17 +41,17 @@ def post_chat(url, attachments_json):
 @pytest.mark.parametrize(
     ("value", "expected_status", "expected_error"),
     [
-        ("null", 200, None),
-        ("{}", 400, "ATTACHMENTS_MUST_BE_ARRAY"),
-        ("false", 400, "ATTACHMENTS_MUST_BE_ARRAY"),
-        ("0", 400, "ATTACHMENTS_MUST_BE_ARRAY"),
-        ('""', 400, "ATTACHMENTS_MUST_BE_ARRAY"),
+        ("null", 400, "ATTACHMENTS_DENIED"),
+        ("{}", 400, "ATTACHMENTS_DENIED"),
+        ("false", 400, "ATTACHMENTS_DENIED"),
+        ("0", 400, "ATTACHMENTS_DENIED"),
+        ('""', 400, "ATTACHMENTS_DENIED"),
         ("[]", 200, None),
         ('[{"name":"note.txt","type":"text/plain"}]', 200, None),
     ],
 )
 def test_attachments_json_shape_matrix(
-    backend_url, monkeypatch, value, expected_status, expected_error
+    gate, monkeypatch, value, expected_status, expected_error
 ):
     calls = []
 
@@ -72,7 +60,7 @@ def test_attachments_json_shape_matrix(
         return "mocked response", "mock-model"
 
     monkeypatch.setattr(server, "call_openai", fake_provider)
-    status, body = post_chat(backend_url, value)
+    status, body = post_chat(gate, value)
     payload = json.loads(body)
 
     assert status == expected_status
@@ -82,7 +70,7 @@ def test_attachments_json_shape_matrix(
     else:
         assert payload["text"] == "mocked response"
         assert len(calls) == 1
-        if value == "null" or value == "[]":
+        if value == "[]":
             assert calls[0][1] == []
         else:
             assert isinstance(calls[0][1], list)

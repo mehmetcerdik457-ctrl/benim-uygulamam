@@ -98,10 +98,10 @@ def check(path, verify):
                 or not registry.get("providers")
                 or any(p["configured"] or p["observation"] != "UNTESTED" for p in registry["providers"])):
             raise ValueError("Çevrimdışı bağlantı kaydı doğrulanamadı")
-        for route, error in (("/api/chat", "PROVIDER_NOT_CONFIGURED"),
-                             ("/api/v1/owner/chat", "OWNER_IDENTITY_NOT_PROVISIONED")):
+        for route, expected_status, error in (("/api/chat", 410, "LEGACY_ROUTE_DISABLED"),
+                             ("/api/v1/owner/chat", 503, "OWNER_IDENTITY_NOT_PROVISIONED")):
             status, _, body = request_http(port, "POST", route, b'{"message":"test"}')
-            if status != 503 or json.loads(body).get("error") != error:
+            if status != expected_status or json.loads(body).get("error") != error:
                 raise ValueError(f"Çevrimdışı erişim denetimi başarısız ({route})")
     print(f"PASS http://127.0.0.1:{port}/omega-console")
 

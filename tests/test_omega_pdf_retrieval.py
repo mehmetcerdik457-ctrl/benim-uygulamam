@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -42,13 +43,19 @@ def pdf_with_pages(*pages):
     return bytes(data)
 
 
+def sandbox_unavailable(reason):
+    if os.environ.get("OMEGA_REQUIRE_PDF_SANDBOX") == "1":
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
 @pytest.fixture(scope="module")
 def sandbox_available():
     if not all(Path(tool).is_file() for tool in (SANDBOX[0], "/usr/bin/bwrap", PDFTOTEXT)):
-        pytest.skip("optional PDF extractor packages are unavailable")
+        sandbox_unavailable("optional PDF extractor packages are unavailable")
     probe = subprocess.run([*SANDBOX, "/usr/bin/true"], timeout=8, capture_output=True)
     if probe.returncode:
-        pytest.skip("optional PDF extractor namespaces are unavailable")
+        sandbox_unavailable("optional PDF extractor namespaces are unavailable")
 
 
 def test_pdf_sandbox_has_no_workspace_mount_or_external_interface(sandbox_available):
