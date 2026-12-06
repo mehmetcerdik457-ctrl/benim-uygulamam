@@ -154,4 +154,21 @@ class LaneTests(unittest.TestCase):
         self.coordinator=LaneCoordinator(self.path,'fixture-owner')
         self.assertEqual(self.coordinator.run_batch('fixture-owner',max_steps=1,max_seconds=1)['reason'],'STOP_REQUESTED')
 
+
+    def test_stop_committed_between_precheck_and_worker_transaction(self):
+        from unittest.mock import patch
+        c=self.coordinator
+        task=self.submit()
+        c.approve('fixture-owner',task['id'])
+        other=LaneCoordinator(self.path,'fixture-owner')
+        self.addCleanup(other.close)
+        process_one=c.worker.process_one
+        def interleave():
+            other.request_stop('fixture-owner')
+            return process_one()
+        with patch.object(c.worker,'process_one',side_effect=interleave):
+            self.assertIsNone(c.run_one('fixture-owner'))
+        self.assertEqual(c.queue.status_for_owner(task['id'],'fixture-owner')['status'],'READY')
+        self.assertTrue(c.worker.verify())
+
 if __name__=='__main__': unittest.main()
