@@ -99,3 +99,35 @@ class OperatorTests(unittest.TestCase):
             self.assertIn("başka bir yürütücü", self.invoke("run", succeeds=False))
         finally:
             os.close(fd)
+
+
+    def test_emergency_stop_is_durable_and_resume_cannot_clear_it(self):
+        ident = self.submit()
+        self.approve(ident)
+        self.assertTrue(self.invoke("pause")["paused"])
+        stopped = self.invoke("emergency-stop")
+        self.assertTrue(stopped["emergency_stopped"])
+        self.assertTrue(stopped["effective_stopped"])
+        self.assertTrue(self.invoke("emergency-stop")["emergency_stopped"])
+        resumed = self.invoke("resume")
+        self.assertFalse(resumed["paused"])
+        self.assertTrue(resumed["emergency_stopped"])
+        self.assertTrue(resumed["effective_stopped"])
+        listed = self.invoke("list")
+        self.assertTrue(listed["emergency_stopped"])
+        self.assertEqual(listed["jobs"][0]["status"], "READY")
+        result = self.invoke("run")
+        self.assertEqual(result["reason"], "STOP_REQUESTED")
+        self.assertEqual(result["results"], [])
+        inspected = self.invoke("inspect", ident)
+        self.assertEqual(inspected["attempts"], 0)
+        self.assertIsNone(inspected["audit_event"])
+        self.assertEqual(self.invoke("cancel", ident)["status"], "CANCELLED")
+
+    def test_emergency_stop_on_empty_state_blocks_future_approved_jobs(self):
+        self.assertTrue(self.invoke("emergency-stop")["effective_stopped"])
+        self.assertFalse(self.invoke("list")["paused"])
+        ident = self.submit()
+        self.approve(ident)
+        self.assertEqual(self.invoke("run")["reason"], "STOP_REQUESTED")
+        self.assertEqual(self.invoke("inspect", ident)["status"], "READY")
