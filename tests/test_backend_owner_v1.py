@@ -94,7 +94,7 @@ def test_unprovisioned_blocks_before_provider(gate, monkeypatch):
 
 def test_verified_owner_device_to_existing_provider(gate):
     url, owner, device = gate
-    raw = b'{"message":"Merhaba"}'
+    raw = b'{"message":"Merhaba","provider":"openai","allow_external":true}'
     status, data = post(url, raw, signed_headers(owner, device, raw))
     assert status == 200
     assert data["text"] == "SENTETIK_YANIT"
@@ -103,7 +103,7 @@ def test_verified_owner_device_to_existing_provider(gate):
 
 def test_replay_is_rejected_after_success(gate):
     url, owner, device = gate
-    raw = b'{"message":"Merhaba"}'
+    raw = b'{"message":"Merhaba","provider":"openai","allow_external":true}'
     headers = signed_headers(owner, device, raw)
     assert post(url, raw, headers)[0] == 200
     status, data = post(url, raw, headers)
@@ -157,14 +157,14 @@ def test_invalid_signature_denied(gate):
 
 def test_missing_provider_key_blocks_after_auth(gate, monkeypatch):
     url, owner, device = gate
-    raw = b'{"message":"Merhaba"}'
+    raw = b'{"message":"Merhaba","provider":"openai","allow_external":true}'
     monkeypatch.delenv("OPENAI_API_KEY")
     status, data = post(url, raw, signed_headers(owner, device, raw))
     assert (status, data["error"]) == (503, "PROVIDER_NOT_CONFIGURED")
 
 def test_query_suffix_not_covered_by_signature_is_denied(gate):
     url, owner, device = gate
-    raw = b'{"message":"Merhaba"}'
+    raw = b'{"message":"Merhaba","provider":"openai","allow_external":true}'
     headers = signed_headers(owner, device, raw)
     req = urllib.request.Request(url + auth.PATH + "?unexpected=1", data=raw, method="POST", headers=headers)
     with pytest.raises(urllib.error.HTTPError) as exc:

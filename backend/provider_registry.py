@@ -36,6 +36,7 @@ PROVIDERS = (
     Provider("gemini", "Gemini", "external_model", "GEMINI_API_KEY", "signed_external_consent"),
     Provider("anthropic", "Claude", "external_model", "ANTHROPIC_API_KEY", "signed_external_consent"),
     Provider("deepseek", "DeepSeek", "external_model", "DEEPSEEK_API_KEY", "signed_external_consent"),
+    Provider("grok", "Grok", "external_model", "XAI_API_KEY", "signed_external_consent"),
     Provider("local", "Yerel LLM (Ollama)", "loopback_model", None, "signed_owner_device"),
     Provider("research", "Açık kaynak araması", "public_search", None, "signed_public_query_consent"),
 )

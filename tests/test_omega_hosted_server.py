@@ -36,7 +36,7 @@ def request(base, path, raw=None, headers=None):
 
 def test_hosted_only_liveness_and_signed_route(hosted):
     base, owner, device = hosted
-    raw = b'{"message":"Merhaba"}'
+    raw = b'{"message":"Merhaba","provider":"openai","allow_external":true}'
     assert request(base, "/api/health") == (200, {"status":"PASS","scope":"liveness-only"})
     for path in ("/omega-console", "/api/models", "/api/providers", "/api/vault/status"):
         assert request(base, path) == (404, {"error":"NOT_FOUND"})

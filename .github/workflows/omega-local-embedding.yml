@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install pinned embedding runtime
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run embedding contracts
         run: node --test embedding.test.mjs
       - name: Measure real multilingual CPU retrieval
