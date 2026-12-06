@@ -1,15 +1,20 @@
 """Validate offline KRAL -> OMEGA engineering evidence; never grants acceptance.
 
-Usage: python scripts/kral_omega_receipt.py RECEIPT KRAL_SHA OMEGA_SHA
+Usage: python scripts/kral_omega_receipt.py RECEIPT KRAL_SHA OMEGA_SHA [ARTIFACT]
        python scripts/kral_omega_receipt.py --self-test
 Both expected commit SHAs must come from trusted checkout pins, not the receipt.
 """
+import hashlib
+import hmac
+import io
 import json
 import re
 import sys
 import unittest
 
 LIMIT = 65536
+ARTIFACT_LIMIT = 64 * 1024 * 1024
+CHUNK_SIZE = 64 * 1024
 SCHEMA = "kral-omega-engineering-v1"
 FIELDS = {"schema", "kral_commit", "omega_commit", "suite",
           "artifact_sha256", "tests_total", "tests_passed", "mode"}
@@ -29,7 +34,24 @@ def _digest(value, length):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{%d}" % length, value)
 
 
-def assess(raw, kral_sha, omega_sha):
+def verify_artifact(stream, declared_sha256, *, limit=ARTIFACT_LIMIT):
+    """Check the caller-supplied bytes against the receipt, not authenticity."""
+    digest = hashlib.sha256()
+    remaining = limit
+    while True:
+        chunk = stream.read(min(CHUNK_SIZE, remaining + 1))
+        if not chunk:
+            break
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise ValueError("artifact too large")
+        digest.update(chunk)
+    if not hmac.compare_digest(digest.hexdigest(), declared_sha256):
+        raise ValueError("artifact digest mismatch")
+    return True
+
+
+def assess(raw, kral_sha, omega_sha, *, artifact=None):
     if len(raw) > LIMIT:
         raise ValueError("receipt too large")
     if not _digest(kral_sha, 40) or not _digest(omega_sha, 40):
@@ -51,7 +73,7 @@ def assess(raw, kral_sha, omega_sha):
     return {
         "classification": "ENGINEERING_ONLY" if total and passed == total else "INCOMPLETE",
         "acceptance": "NOT_EVALUATED",
-        "artifact_verified": False,
+        "artifact_verified": artifact is not None and verify_artifact(artifact, doc["artifact_sha256"]),
         "kral_commit": kral_sha,
         "omega_commit": omega_sha,
         "suite": doc["suite"],
@@ -74,6 +96,26 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(result["classification"], "ENGINEERING_ONLY")
         self.assertEqual(result["acceptance"], "NOT_EVALUATED")
         self.assertFalse(result["artifact_verified"])
+
+    def test_artifact_digest_matches_and_does_not_grant_acceptance(self):
+        payload = b"immutable test evidence"
+        self.doc["artifact_sha256"] = hashlib.sha256(payload).hexdigest()
+        raw = json.dumps(self.doc).encode()
+        result = assess(raw, "1"*40, "2"*40, artifact=io.BytesIO(payload))
+        self.assertTrue(result["artifact_verified"])
+        self.assertEqual(result["acceptance"], "NOT_EVALUATED")
+        for tampered in (payload + b"x", payload[:-1], b""):
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                assess(raw, "1"*40, "2"*40, artifact=io.BytesIO(tampered))
+
+    def test_artifact_limit(self):
+        payload = b"a" * (CHUNK_SIZE + 1)
+        digest = hashlib.sha256(payload).hexdigest()
+        self.assertTrue(verify_artifact(io.BytesIO(payload), digest, limit=len(payload)))
+        stream = io.BytesIO(payload + b"bc")
+        with self.assertRaisesRegex(ValueError, "too large"):
+            verify_artifact(stream, digest, limit=len(payload))
+        self.assertEqual(stream.tell(), len(payload) + 1)
 
     def test_checkout_mismatch(self):
         self.doc["omega_commit"] = "4"*40
@@ -114,12 +156,17 @@ class ReceiptTests(unittest.TestCase):
 def main(args):
     if args == ["--self-test"]:
         return 0 if unittest.main(argv=[sys.argv[0]], exit=False).result.wasSuccessful() else 1
-    if len(args) != 3:
+    if len(args) not in (3, 4):
         return 2
-    filename, kral_sha, omega_sha = args
+    filename, kral_sha, omega_sha = args[:3]
     try:
         with open(filename, "rb") as receipt:
-            result = assess(receipt.read(LIMIT+1), kral_sha, omega_sha)
+            raw = receipt.read(LIMIT+1)
+        if len(args) == 4:
+            with open(args[3], "rb") as artifact:
+                result = assess(raw, kral_sha, omega_sha, artifact=artifact)
+        else:
+            result = assess(raw, kral_sha, omega_sha)
     except (OSError, ValueError, RecursionError):
         print("Invalid KRAL engineering receipt", file=sys.stderr)
         return 2
