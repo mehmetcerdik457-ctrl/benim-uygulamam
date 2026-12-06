@@ -21,16 +21,22 @@ class Unavailable(RuntimeError):
 
 class _DispatchGuard:
     """Check durable control inside the existing worker write transaction."""
-    def __init__(self, queue, stopped):
+    def __init__(self, queue, stopped, verify_ready):
         self.db=queue.db
         self.lock=queue.lock
         self._queue=queue
         self._stopped=stopped
+        self._verify_ready=verify_ready
 
     def _tx(self, operation):
         # Queue._tx uses BEGIN IMMEDIATE. A committed stop cannot race the
         # subsequent job transition, even from another coordinator connection.
-        return self._queue._tx(lambda: None if self._stopped() else operation())
+        def guarded():
+            if self._stopped():
+                return None
+            self._verify_ready()
+            return operation()
+        return self._queue._tx(guarded)
 
 
 class LaneCoordinator:
@@ -46,7 +52,7 @@ class LaneCoordinator:
         try:
             self.queue._tx(self._initialize_control)
             self.pipeline=Pipeline(self.queue,PolicyEngine({owner}))
-            self.worker=AtomicAuditedWorker(_DispatchGuard(self.queue,self._stopped),
+            self.worker=AtomicAuditedWorker(_DispatchGuard(self.queue,self._stopped,self._verify_ready),
                                             clock=lambda:int(time.time()))
         except Exception:
             self.queue.close()
@@ -164,14 +170,16 @@ class LaneCoordinator:
             raise ValueError("stored plan does not match its payload")
         return plan
 
+    def _verify_ready(self):
+        self._check_owners()
+        for (ident,) in self.queue.db.execute("SELECT id FROM jobs WHERE status='READY'"):
+            self._verified_plan(ident)
+
     def run_one(self, principal):
         self._auth(principal)
         with self.queue.lock:
             if self._stopped():
                 return None
-            self._check_owners()
-            for (ident,) in self.queue.db.execute("SELECT id FROM jobs WHERE status='READY'"):
-                self._verified_plan(ident)
             result=self.worker.process_one()
             if result is None:
                 return None
