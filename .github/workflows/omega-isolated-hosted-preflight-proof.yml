@@ -1,0 +1,45 @@
+name: OMEGA isolated hosted preflight proof
+
+on:
+  push:
+    branches: [test/omega-hosted-preflight-proof-20261206]
+    paths: [.github/workflows/omega-isolated-hosted-preflight-proof.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f82f7155ada2dd7699487e7c8e968f32b76fe0c6
+          persist-credentials: false
+      - name: Python 3.12
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Install pinned candidate dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run real isolated HTTP preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f82f7155ada2dd7699487e7c8e968f32b76fe0c6"
+          mkdir -p preflight-evidence
+          git rev-parse HEAD > preflight-evidence/source_commit.txt
+          python scripts/predeploy_gate.py | tee preflight-evidence/preflight.log
+          grep -Fx 'OMEGA hosted preflight: 6/6 PASS (no provider calls)' preflight-evidence/preflight.log
+          cd preflight-evidence
+          sha256sum source_commit.txt preflight.log > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Upload actual preflight proof
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omega-hosted-preflight-proof
+          path: preflight-evidence/
+          if-no-files-found: error
+          retention-days: 14
