@@ -118,4 +118,70 @@ class LaneTests(unittest.TestCase):
         remaining=next(t['id'] for t in tasks if t['id']!=report['results'][0]['id'])
         self.assertEqual(c.queue.status_for_owner(remaining,'fixture-owner')['status'],'READY')
 
+
+    def test_stop_survives_coordinator_restart(self):
+        c=self.coordinator
+        task=self.submit()
+        c.approve('fixture-owner',task['id'])
+        c.request_stop('fixture-owner')
+        c.close()
+        self.coordinator=LaneCoordinator(self.path,'fixture-owner')
+        c=self.coordinator
+        self.assertIsNone(c.run_one('fixture-owner'))
+        report=c.run_batch('fixture-owner',max_steps=2,max_seconds=10)
+        self.assertEqual(report['reason'],'STOP_REQUESTED')
+        self.assertEqual(report['results'],[])
+        self.assertEqual(c.queue.status_for_owner(task['id'],'fixture-owner')['status'],'READY')
+        self.assertTrue(c.worker.verify())
+
+    def test_stop_is_seen_by_already_open_second_coordinator(self):
+        c=self.coordinator
+        task=self.submit()
+        c.approve('fixture-owner',task['id'])
+        other=LaneCoordinator(self.path,'fixture-owner')
+        self.addCleanup(other.close)
+        c.request_stop('fixture-owner')
+        self.assertIsNone(other.run_one('fixture-owner'))
+        self.assertEqual(other.run_batch('fixture-owner',max_steps=1,max_seconds=1)['reason'],'STOP_REQUESTED')
+        self.assertEqual(other.queue.status_for_owner(task['id'],'fixture-owner')['status'],'READY')
+
+    def test_empty_database_control_stays_bound_to_original_owner(self):
+        self.coordinator.request_stop('fixture-owner')
+        self.coordinator.close()
+        with self.assertRaises(PermissionError):
+            other=LaneCoordinator(self.path,'different-owner')
+            other.close()
+        self.coordinator=LaneCoordinator(self.path,'fixture-owner')
+        self.assertEqual(self.coordinator.run_batch('fixture-owner',max_steps=1,max_seconds=1)['reason'],'STOP_REQUESTED')
+
+
+    def test_stop_committed_between_precheck_and_worker_transaction(self):
+        from unittest.mock import patch
+        c=self.coordinator
+        task=self.submit()
+        c.approve('fixture-owner',task['id'])
+        other=LaneCoordinator(self.path,'fixture-owner')
+        self.addCleanup(other.close)
+        process_one=c.worker.process_one
+        def interleave():
+            other.request_stop('fixture-owner')
+            return process_one()
+        with patch.object(c.worker,'process_one',side_effect=interleave):
+            self.assertIsNone(c.run_one('fixture-owner'))
+        self.assertEqual(c.queue.status_for_owner(task['id'],'fixture-owner')['status'],'READY')
+        self.assertTrue(c.worker.verify())
+
+    def test_external_pause_release_cannot_clear_durable_stop(self):
+        paused=[True]
+        self.coordinator.close()
+        self.coordinator=LaneCoordinator(self.path,'fixture-owner',stop_requested=lambda:paused[0])
+        c=self.coordinator
+        job=self.submit()
+        c.approve('fixture-owner',job['id'])
+        self.assertIsNone(c.run_one('fixture-owner'))
+        c.request_stop('fixture-owner')
+        paused[0]=False
+        self.assertIsNone(c.run_one('fixture-owner'))
+        self.assertEqual(c.queue.status_for_owner(job['id'],'fixture-owner')['status'],'READY')
+
 if __name__=='__main__': unittest.main()
