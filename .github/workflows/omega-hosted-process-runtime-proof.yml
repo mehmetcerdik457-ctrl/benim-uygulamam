@@ -1,0 +1,91 @@
+name: OMEGA hosted process runtime proof
+on:
+  push:
+    branches: [test/omega-hosted-preflight-proof-20261206]
+    paths: [.github/workflows/omega-hosted-process-runtime-proof.yml]
+permissions:
+  contents: read
+jobs:
+  hosted-process:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f82f7155ada2dd7699487e7c8e968f32b76fe0c6
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Launch actual hosted process and verify HTTP boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f82f7155ada2dd7699487e7c8e968f32b76fe0c6"
+          mkdir -p runtime-evidence
+          git rev-parse HEAD > runtime-evidence/source_commit.txt
+          python - <<'PY' | tee runtime-evidence/runtime.log
+          import json, os, socket, subprocess, sys, time, urllib.request, urllib.error
+          with socket.socket() as sock:
+              sock.bind(("127.0.0.1", 0))
+              port = sock.getsockname()[1]
+          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          base = f"http://127.0.0.1:{port}"
+          def request(path, method="GET"):
+              body = b'{"message":"synthetic runtime check"}' if method == "POST" else None
+              req = urllib.request.Request(base + path, data=body, method=method, headers={"Content-Type":"application/json"})
+              try:
+                  response = opener.open(req, timeout=2)
+              except urllib.error.HTTPError as exc:
+                  response = exc
+              with response:
+                  return response.code, json.loads(response.read())
+          with open("runtime-evidence/server.log","w",encoding="utf-8") as log:
+              process = subprocess.Popen([sys.executable,"backend/hosted_server.py"], env={"PATH":os.environ.get("PATH",""),"PORT":str(port),"PYTHONIOENCODING":"utf-8"}, stdout=log, stderr=subprocess.STDOUT)
+              try:
+                  for _ in range(40):
+                      if process.poll() is not None:
+                          raise RuntimeError("Hosted process exited early")
+                      try:
+                          if request("/api/health")[0] == 200:
+                              break
+                      except (OSError, urllib.error.URLError):
+                          pass
+                      time.sleep(0.25)
+                  else:
+                      raise RuntimeError("Hosted process readiness timeout")
+                  checks = [
+                      ("/api/health","GET",200,{"status":"PASS","scope":"liveness-only"}),
+                      ("/omega-console","GET",404,{"error":"NOT_FOUND"}),
+                      ("/api/models","GET",404,{"error":"NOT_FOUND"}),
+                      ("/api/chat","POST",404,{"error":"NOT_FOUND"}),
+                      ("/api/v1/owner/chat?x=1","POST",404,{"error":"NOT_FOUND"}),
+                      ("/api/v1/owner/chat","POST",503,{"error":"OWNER_IDENTITY_NOT_PROVISIONED"}),
+                  ]
+                  for path, method, expected_status, expected_body in checks:
+                      status, payload = request(path, method)
+                      assert status == expected_status and all(payload.get(k)==v for k,v in expected_body.items()), (method,path,status)
+                      print(f"PASS {method} {path}: HTTP {status}",flush=True)
+                  print("HOSTED_PROCESS_RUNTIME: 6/6 PASS; no credentials supplied",flush=True)
+              finally:
+                  process.terminate()
+                  try:
+                      process.wait(timeout=5)
+                  except subprocess.TimeoutExpired:
+                      process.kill()
+                      process.wait(timeout=5)
+          print("HOSTED_PROCESS_STOPPED",flush=True)
+          PY
+          grep -Fx 'HOSTED_PROCESS_RUNTIME: 6/6 PASS; no credentials supplied' runtime-evidence/runtime.log
+          grep -Fx 'HOSTED_PROCESS_STOPPED' runtime-evidence/runtime.log
+          cd runtime-evidence
+          sha256sum source_commit.txt runtime.log server.log > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Upload runtime proof
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omega-hosted-process-runtime-proof
+          path: runtime-evidence/
+          if-no-files-found: error
+          retention-days: 14
