@@ -284,6 +284,11 @@ def _owner_external(payload, message, attachments):
         headers = {"x-goog-api-key":key}
         body = {"contents":[{"parts":[{"text":message}]}],
                 "generationConfig":{"maxOutputTokens":1024}}
+    elif provider == "grok":
+        url = "https://api.x.ai/v1/responses"
+        headers = {"Authorization": "Bearer " + key}
+        body = {"model": model, "input": message, "max_output_tokens": 1024,
+                "store": False, "stream": False}
     elif provider == "deepseek":
         url = "https://api.deepseek.com/chat/completions"
         headers = {"Authorization": "Bearer " + key}
@@ -300,6 +305,15 @@ def _owner_external(payload, message, attachments):
         if provider == "gemini":
             parts = data["candidates"][0]["content"]["parts"]
             chunks = [p["text"] for p in parts if isinstance(p.get("text"),str) and not p.get("thought")]
+        elif provider == "grok":
+            if data.get("status") != "completed" or not isinstance(data.get("output"), list):
+                raise RuntimeError("UPSTREAM_INVALID_RESPONSE")
+            chunks = [p["text"] for item in data["output"]
+                      if isinstance(item, dict) and item.get("type") == "message"
+                      and item.get("role") == "assistant"
+                      and isinstance(item.get("content"), list)
+                      for p in item["content"] if isinstance(p, dict)
+                      and p.get("type") == "output_text" and isinstance(p.get("text"), str)]
         elif provider == "deepseek":
             # Never return reasoning_content or upstream diagnostics to the caller.
             content = data["choices"][0]["message"].get("content")
