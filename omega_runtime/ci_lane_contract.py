@@ -184,4 +184,55 @@ class LaneTests(unittest.TestCase):
         self.assertIsNone(c.run_one('fixture-owner'))
         self.assertEqual(c.queue.status_for_owner(job['id'],'fixture-owner')['status'],'READY')
 
+
+    def test_plan_change_before_worker_transaction_cannot_commit_job(self):
+        from unittest.mock import patch
+        c=self.coordinator
+        task=self.submit()
+        c.approve('fixture-owner',task['id'])
+        other=LaneCoordinator(self.path,'fixture-owner')
+        self.addCleanup(other.close)
+        original=c.worker.process_one
+        def interleave():
+            other.queue._tx(lambda: other.queue.db.execute(
+                "UPDATE job_plans SET plan_json=? WHERE job_id=?",
+                ('{"operation":"sha256_text","expected_sha256":"'+'0'*64+'"}',task['id'])))
+            return original()
+        with patch.object(c.worker,'process_one',side_effect=interleave):
+            with self.assertRaises(ValueError):
+                c.run_one('fixture-owner')
+        self.assertEqual(c.queue.status_for_owner(task['id'],'fixture-owner')['status'],'READY')
+        self.assertEqual(c.queue.status_for_owner(task['id'],'fixture-owner')['attempts'],0)
+        self.assertIsNone(c.queue.db.execute(
+            "SELECT seq FROM atomic_audit_events WHERE job_id=?",(task['id'],)).fetchone())
+        self.assertTrue(c.worker.verify())
+
+    def test_two_connections_complete_40_approved_jobs_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        c=self.coordinator
+        jobs=[self.submit('concurrent-'+str(i), 'public fixture '+str(i)) for i in range(40)]
+        for job in jobs:
+            c.approve('fixture-owner',job['id'])
+        other=LaneCoordinator(self.path,'fixture-owner')
+        self.addCleanup(other.close)
+        barrier=Barrier(2,timeout=5)
+        def dispatch(coordinator):
+            barrier.wait()
+            return coordinator.run_batch('fixture-owner',max_steps=32,max_seconds=30)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            one=pool.submit(dispatch,c)
+            two=pool.submit(dispatch,other)
+            results=one.result(timeout=40)['results']+two.result(timeout=40)['results']
+        self.assertEqual(len(results),40)
+        self.assertEqual({r['id'] for r in results},{j['id'] for j in jobs})
+        self.assertTrue(all(r['review']['accepted'] for r in results))
+        for i,job in enumerate(jobs):
+            self.assertEqual(c.queue.status_for_owner(job['id'],'fixture-owner')['attempts'],1)
+            self.assertEqual(c.describe('fixture-owner',job['id'])['audit_event']['status'],'DONE')
+            self.assertEqual(next(r['sha256'] for r in results if r['id']==job['id']),
+                             hashlib.sha256(('public fixture '+str(i)).encode()).hexdigest())
+        self.assertTrue(c.worker.verify())
+        self.assertEqual(c.queue.db.execute('SELECT COUNT(*) FROM atomic_audit_events').fetchone()[0],40)
+
 if __name__=='__main__': unittest.main()
