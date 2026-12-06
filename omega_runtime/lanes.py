@@ -188,6 +188,12 @@ class LaneCoordinator:
             return {**result,'review':review,'review_lane':Lane.INSPECTOR_AUDIT.value,
                     'independent_acceptance':False}
 
+    def emergency_stopped(self, principal):
+        """Read the durable stop latch for the authenticated local owner."""
+        self._auth(principal)
+        with self.queue.lock:
+            return self._is_stopped()
+
     def request_stop(self, principal):
         """Persist cooperative stop; a running write transaction may finish first."""
         self._auth(principal)
