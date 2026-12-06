@@ -4,7 +4,6 @@ Only public fixture integrity checks are executable. No shell, network or LLM.
 import hmac
 import json
 import time
-from threading import Event
 from enum import Enum
 from pathlib import Path
 from omega_queue import Queue
@@ -20,6 +19,20 @@ class Lane(str, Enum):
 class Unavailable(RuntimeError):
     pass
 
+class _DispatchGuard:
+    """Check durable control inside the existing worker write transaction."""
+    def __init__(self, queue, stopped):
+        self.db=queue.db
+        self.lock=queue.lock
+        self._queue=queue
+        self._stopped=stopped
+
+    def _tx(self, operation):
+        # Queue._tx uses BEGIN IMMEDIATE. A committed stop cannot race the
+        # subsequent job transition, even from another coordinator connection.
+        return self._queue._tx(lambda: None if self._stopped() else operation())
+
+
 class LaneCoordinator:
     def __init__(self, path, owner, *, stop_requested=None):
         if not isinstance(owner,str) or not owner or len(owner)>128:
@@ -28,13 +41,13 @@ class LaneCoordinator:
         if path.is_symlink() or not path.parent.is_dir():
             raise ValueError('dedicated local database path required')
         self.owner=owner
-        self._stop_requested=Event()
         self._external_stop_requested = stop_requested
         self.queue=Queue(str(path))
         try:
-            self._check_owners()
+            self.queue._tx(self._initialize_control)
             self.pipeline=Pipeline(self.queue,PolicyEngine({owner}))
-            self.worker=AtomicAuditedWorker(self.queue,clock=lambda:int(time.time()))
+            self.worker=AtomicAuditedWorker(_DispatchGuard(self.queue,self._stopped),
+                                            clock=lambda:int(time.time()))
         except Exception:
             self.queue.close()
             raise
@@ -42,6 +55,26 @@ class LaneCoordinator:
     def _check_owners(self):
         if self.queue.db.execute('SELECT 1 FROM jobs WHERE owner<>? LIMIT 1',(self.owner,)).fetchone():
             raise PermissionError('database is not dedicated to configured owner')
+
+    def _initialize_control(self):
+        self._check_owners()
+        self.queue.db.execute("""CREATE TABLE IF NOT EXISTS omega_lane_control (
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+            owner TEXT NOT NULL,
+            stopped INTEGER NOT NULL CHECK(stopped IN (0,1))
+        )""")
+        self.queue.db.execute("INSERT INTO omega_lane_control VALUES (1,?,0) "
+                              "ON CONFLICT(singleton) DO NOTHING",(self.owner,))
+        self._is_stopped()
+
+    def _is_stopped(self):
+        row=self.queue.db.execute(
+            "SELECT owner,stopped FROM omega_lane_control WHERE singleton=1").fetchone()
+        if row is None or row[1] not in (0,1):
+            raise RuntimeError('invalid durable lane control')
+        if row[0]!=self.owner:
+            raise PermissionError('database control belongs to another owner')
+        return bool(row[1])
 
     def _auth(self, principal):
         if principal!=self.owner:
@@ -118,7 +151,7 @@ class LaneCoordinator:
         return {"jobs": jobs, "next_after": jobs[-1]["id"] if len(rows) > limit else None}
 
     def _stopped(self):
-        return self._stop_requested.is_set() or (
+        return self._is_stopped() or (
             self._external_stop_requested is not None and self._external_stop_requested()
         )
 
@@ -148,9 +181,12 @@ class LaneCoordinator:
                     'independent_acceptance':False}
 
     def request_stop(self, principal):
-        """Latch a process-local cooperative stop; already running work may finish."""
+        """Persist cooperative stop; a running write transaction may finish first."""
         self._auth(principal)
-        self._stop_requested.set()
+        def stop():
+            self._is_stopped()
+            self.queue.db.execute("UPDATE omega_lane_control SET stopped=1 WHERE singleton=1")
+        self.queue._tx(stop)
 
     def run_batch(self, principal, *, max_steps, max_seconds):
         """Bound local approved fixture dispatches; no retries or external actions."""
