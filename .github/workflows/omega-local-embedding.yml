@@ -1,0 +1,40 @@
+name: OMEGA local embedding proof
+on:
+  pull_request:
+    paths:
+      - 'local-model/embedding*.mjs'
+      - 'local-model/embedding-fixtures.json'
+      - 'local-model/candidate-assets.mjs'
+      - '.github/workflows/omega-local-embedding.yml'
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  embedding:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: local-model
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned embedding runtime
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run embedding contracts
+        run: node --test embedding.test.mjs
+      - name: Measure real multilingual CPU retrieval
+        env:
+          OMEGA_EMBEDDING_DOWNLOAD: '1'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: timeout 300s node embedding-proof.mjs embedding-evidence
+      - name: Verify embedding evidence digests
+        run: cd embedding-evidence && sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omega-embedding-sample-and-measurements
+          path: local-model/embedding-evidence/
+          if-no-files-found: error
+          retention-days: 7

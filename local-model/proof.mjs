@@ -2,14 +2,18 @@
 import { pipeline, env, LogitsProcessor, LogitsProcessorList } from '@huggingface/transformers';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { resolve, sep } from 'node:path';
 import assert from 'node:assert/strict';
 import { advisoryMessages, scoreAnswer } from './bilingual-quality.mjs';
-const model='onnx-community/SmolLM2-135M-Instruct-ONNX-MHA';
-const revision='5b6682c7c9df18f004bfb7e635cba3f3d98537d8';
-env.allowLocalModels=false;
-env.remoteHost='https://huggingface.co/';
-env.cacheDir='.model-cache';
-const generator=await pipeline('text-generation',model,{revision,dtype:'q4',device:'cpu'});
+import { beginCpuMeasurement, cpuRuntimeProfile } from './runtime-profile.mjs';
+import { model, revision, verifyModelAssets } from './model-assets.mjs';
+const modelDirectory=resolve('public/models');
+const manifest=await verifyModelAssets(modelDirectory);
+env.allowLocalModels=true;
+env.allowRemoteModels=false;
+env.useFSCache=false;
+env.localModelPath=modelDirectory+sep;
+const generator=await pipeline('text-generation',model,{revision,dtype:'q4',device:'cpu',local_files_only:true});
 async function infer(message){
  const t=Date.now();
  const result=await generator([{role:'user',content:message}],{max_new_tokens:32,do_sample:false,return_full_text:false});
@@ -87,6 +91,7 @@ const steps=validatePlan(planner.text);
 const reviewer=await choose('Review this advisory plan: '+planner.text+'\nChoose useful feedback. Do not claim execution.',reviews);
 assert.match(reviewer.text,/no file access was performed/i);
 const evidence={model,revision,dtype:'q4',runtime:'CPU',source:'local_weights',providerApiCalls:0,chat,task:{mode:'bounded_model_choice_advisory_two_stage',freeFormPlanningVerified:false,planner:{...planner,steps},reviewer,externalActions:0}};
+evidence.modelAssets=manifest.files;
 // OMEGA-049: small, fixed bilingual quality/performance probe, not a production benchmark.
 const fixtures=[
  {id:'en-capital',language:'en',prompt:'What is the capital of France? Answer only with the city name.',expected:'Paris'},
@@ -116,6 +121,7 @@ class FirstLogitsClock extends LogitsProcessor {
  }
 }
 async function benchmark(strategy){
+const measure=beginCpuMeasurement();
 const benchmarkCases=[];
 for(const fixture of fixtures){
  const prompt=generator.tokenizer.apply_chat_template(strategy==='few_shot'?advisoryMessages(fixture.language,fixture.prompt):[{role:'user',content:fixture.prompt}],{tokenize:false,add_generation_prompt:true});
@@ -133,9 +139,10 @@ for(const fixture of fixtures){
  assert.ok(Number.isFinite(elapsedMs)&&elapsedMs>0);
  benchmarkCases.push({...fixture,answer,correct:exactAnswer(answer,fixture.expected),strictCorrect:scoreAnswer(answer,fixture.expected,{caseSensitive:fixture.id.endsWith('-format')}),generatedTokens:generated.length,elapsedMs:Math.round(elapsedMs*100)/100,firstLogitsMs:Math.round(clock.firstMs*100)/100,tokensPerSecond:Math.round(generated.length*100000/elapsedMs)/100});
 }
-return benchmarkCases;
+return {cases:benchmarkCases,resources:measure()};
 }
-const benchmarkCases=await benchmark('baseline');
+evidence.hardware=cpuRuntimeProfile();
+const {cases:benchmarkCases,resources:baselineResources}=await benchmark('baseline');
 assert.equal(benchmarkCases.length,8);
 const byLanguage=Object.fromEntries(['tr','en'].map(language=>{
  const cases=benchmarkCases.filter(x=>x.language===language);
@@ -144,16 +151,18 @@ const byLanguage=Object.fromEntries(['tr','en'].map(language=>{
 }));
 evidence.benchmark={schema:'omega.bilingual-probe.v1',scoring:'normalized exact match; failures retained',cases:benchmarkCases,byLanguage,total:8,correct:benchmarkCases.filter(x=>x.correct).length,peakProcessRssKiB:process.resourceUsage().maxRSS,firstTokenMetric:'first-logits latency proxy, not streamed TTFT',gpuVramBytes:null,providerApiCostUsd:0,computeCostUsd:null,productionQualityVerified:false};
 console.log('OMEGA_BILINGUAL_BENCHMARK '+JSON.stringify(evidence.benchmark));
-const candidateCases=await benchmark('few_shot');
+const {cases:candidateCases,resources:candidateResources}=await benchmark('few_shot');
 assert.equal(candidateCases.length,8);
 const summarize=cases=>Object.fromEntries(['en','tr'].map(language=>{
  const subset=cases.filter(x=>x.language===language);
  return [language,{total:subset.length,legacyCorrect:subset.filter(x=>x.correct).length,strictCorrect:subset.filter(x=>x.strictCorrect).length}];
 }));
 evidence.qualityComparison={schema:'omega.bilingual-comparison.v1',model,revision,baseline:summarize(benchmarkCases),candidate:summarize(candidateCases),candidateCases,productionQualityVerified:false,examplesExcludedFromScoring:true};
+evidence.strategyResources={baseline:baselineResources,fewShot:candidateResources};
 console.log('OMEGA_BILINGUAL_COMPARISON '+JSON.stringify(evidence.qualityComparison));
 
 await mkdir('evidence',{recursive:true});
+await verifyModelAssets(modelDirectory);
 const payload=JSON.stringify(evidence,null,2)+'\n';
 await writeFile('evidence/local-model.json',payload);
 await writeFile('evidence/SHA256SUMS.txt',createHash('sha256').update(payload).digest('hex')+'  local-model.json\n');

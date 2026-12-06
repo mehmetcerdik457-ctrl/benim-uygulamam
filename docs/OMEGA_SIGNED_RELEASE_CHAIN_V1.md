@@ -20,4 +20,26 @@ python -m scripts.omega_attested_release_chain_v1 \
 
 Exit 0 means receipt signatures, trusted-context equality, stage completeness and local log hashes passed. Exit 1 denies. Both outcomes explicitly return production_accepted=false. Receipt signatures do not prove truth of log assertions, deployment provenance, live environment, artifact bytes, all 100 requirements or physical device testing; those must be independently verified. No real keys or real staging receipts are supplied with this candidate.
 
+## Verify local release files
+
+Add `--bundle-paths /secure/bundle-paths.json` to the command above to check
+the three local files against the digests in the independently trusted context
+and the signed receipt. The operator supplies the paths relative to
+`--root`.
+
+```json
+{
+  "artifact": "releases/candidate.zip",
+  "rollback": "releases/previous.zip",
+  "acceptance": "evidence/acceptance.json"
+}
+```
+
+The verifier requires three distinct regular files separate from the stage
+logs and streams their SHA-256 hashes. In this mode, exit 0 requires
+`bundle_files_verified` and `attestation_verified` to be true.
+`production_accepted` remains false. A result confirms the local bytes and
+authorized signatures. The actual deployment and rollback require evidence
+from the target environment.
+
 Rollback of this candidate: close the draft PR or separately review a revert on the integration branch. Do not change main, account associations, credentials, billing or production.

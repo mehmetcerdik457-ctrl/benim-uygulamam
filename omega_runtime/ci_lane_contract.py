@@ -171,4 +171,17 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(c.queue.status_for_owner(task['id'],'fixture-owner')['status'],'READY')
         self.assertTrue(c.worker.verify())
 
+    def test_external_pause_release_cannot_clear_durable_stop(self):
+        paused=[True]
+        self.coordinator.close()
+        self.coordinator=LaneCoordinator(self.path,'fixture-owner',stop_requested=lambda:paused[0])
+        c=self.coordinator
+        job=self.submit()
+        c.approve('fixture-owner',job['id'])
+        self.assertIsNone(c.run_one('fixture-owner'))
+        c.request_stop('fixture-owner')
+        paused[0]=False
+        self.assertIsNone(c.run_one('fixture-owner'))
+        self.assertEqual(c.queue.status_for_owner(job['id'],'fixture-owner')['status'],'READY')
+
 if __name__=='__main__': unittest.main()

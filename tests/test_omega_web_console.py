@@ -20,7 +20,8 @@ def test_console_local_and_evidence_backed(gate, monkeypatch):
     data = json.loads(re.search(r'<script id="omega-data" type="application/json">(.*?)</script>', page).group(1))
     assert len(data["findings"]) == 100
     assert data["verified"] == 0 and data["production_accepted"] is False
-    assert {"name":"Gemini", "configured":True} in data["providers"]
+    gemini = next(provider for provider in data["providers"] if provider["id"] == "gemini")
+    assert (gemini["name"], gemini["configured"], gemini["credential_reference"]) == ("Gemini", True, "GEMINI_API_KEY")
     assert post(url, b'{"message":"Merhaba"}', {"Content-Type":"application/json"})[0] == 403
 
 def test_console_rejects_untrusted_host(gate):

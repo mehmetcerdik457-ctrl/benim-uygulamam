@@ -1,4 +1,7 @@
-import {createServer} from 'node:http';import {readFile} from 'node:fs/promises';import {join} from 'node:path';import {chromium} from 'playwright';import assert from 'node:assert/strict';
+import {createServer} from 'node:http';import {mkdir, readFile, writeFile} from 'node:fs/promises';import {join} from 'node:path';import {chromium} from 'playwright';import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {model, revision, verifyModelAssets} from './model-assets.mjs';
+await verifyModelAssets('public/models');
 async function requireState(page, expected, pending, timeout) {
  const statusHandle=await page.waitForFunction(({expected,pending})=>{
   const value=document.getElementById('status')?.textContent;
@@ -13,8 +16,9 @@ const mime={html:'text/html',mjs:'text/javascript',js:'text/javascript',wasm:'ap
 const csp="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 const server=createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;if(!/^\/(?:local-model\.html|local-ui\.mjs|local-worker\.mjs|runtime\/[A-Za-z0-9_.-]+|models\/onnx-community\/SmolLM2-135M-Instruct-ONNX-MHA\/(?:[A-Za-z0-9_.-]+|onnx\/model_q4\.onnx))$/.test(pathname))throw Error();const file=await readFile(join('public',pathname.slice(1)));console.log('LOCAL_ASSET',pathname,file.length);res.writeHead(200,{'Content-Type':mime[pathname.split('.').at(-1)]||'application/octet-stream','Content-Security-Policy':csp});res.end(file)}catch(e){console.log('LOCAL_ASSET_MISSING',req.url,e.message);res.writeHead(404);res.end()}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
-const browser=await chromium.launch({headless:true});
+let browser;
 try{
+ browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE ? {executablePath:process.env.CHROMIUM_EXECUTABLE} : {})});
  const page=await browser.newPage();const external=[],diagnostics=[];
  const origin='http://127.0.0.1:'+server.address().port;
  const record=event=>{if(diagnostics.length<30)diagnostics.push(event)};
@@ -48,9 +52,15 @@ try{
  await keyboardActivate('stop');
  assert.equal(await page.locator('#send').isDisabled(),true);
  assert.equal(await activeId(),'load','Stop must return keyboard focus to load');
- console.log('OMEGA_BROWSER_LOCAL_MODEL_EVIDENCE '+JSON.stringify({answer,externalModelAssetGets:before,externalRequestsDuringInference:external.length-before,consent:true,stop:true,keyboardFocus:true}));
+ const evidence={model,revision,runtime:'browser_wasm',answer,externalModelAssetGets:before,externalRequestsDuringInference:external.length-before,consent:true,stop:true,keyboardFocus:true};
+ await verifyModelAssets('public/models');
+ await mkdir('evidence',{recursive:true});
+ const payload=JSON.stringify(evidence,null,2)+'\n';
+ await writeFile('evidence/browser-local-model.json',payload);
+ await writeFile('evidence/BROWSER-SHA256SUMS.txt',createHash('sha256').update(payload).digest('hex')+'  browser-local-model.json\n');
+ console.log('OMEGA_BROWSER_LOCAL_MODEL_EVIDENCE '+JSON.stringify(evidence));
  } catch (error) {
   console.error('OMEGA_BROWSER_FAILURE_DIAGNOSTICS '+JSON.stringify(diagnostics));
   throw error;
  }
-}finally{await browser.close();await new Promise(r=>server.close(r));}
+}finally{await browser?.close();await new Promise(r=>server.close(r));}

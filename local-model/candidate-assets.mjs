@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
-import {createWriteStream} from 'node:fs';
-import {mkdir,mkdtemp,rename,rm} from 'node:fs/promises';
+import {createReadStream,createWriteStream} from 'node:fs';
+import {mkdir,mkdtemp,rename,rm,stat} from 'node:fs/promises';
 import {join,dirname} from 'node:path';
 import {Readable,Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
@@ -37,22 +37,37 @@ export function integrityMeter(size,expected){
   return {bytes,sha256:digest,pin:expected,pinType:git?'git-blob-sha1':'lfs-sha256'};
  }};
 }
-export async function downloadCandidate(root){
+export async function stageVerifiedAsset(target,size,pin,openSource){
+ await mkdir(dirname(target),{recursive:true});
+ const staging=await mkdtemp(join(dirname(target),'.candidate-'));
+ const temporary=join(staging,'asset');
+ try{
+  const meter=integrityMeter(size,pin);
+  const source=await openSource();
+  await pipeline(source,meter.stream,createWriteStream(temporary,{flags:'wx'}));
+  const receipt=meter.finish();
+  await rename(temporary,target);
+  return receipt;
+ }finally{await rm(staging,{recursive:true,force:true});}
+}
+
+async function openAsset(path,sourceDir){
+ if(sourceDir){
+  const source=join(sourceDir,path);
+  if(!(await stat(source)).isFile())throw Error(`Asset is not a regular file: ${path}`);
+  return createReadStream(source);
+ }
+ const response=await fetch(`https://huggingface.co/${model}/resolve/${revision}/${path}`,{credentials:'omit',signal:AbortSignal.timeout(240000)});
+ if(!response.ok||!response.body)throw Error(`Asset HTTP ${response.status}: ${path}`);
+ return Readable.fromWeb(response.body);
+}
+
+export async function prepareCandidateAssets(root,sourceDir){
  const targetRoot=join(root,model);
- await mkdir(targetRoot,{recursive:true});
  const receipts=[];
  for(const [path,size,pin] of assets){
-  const target=join(targetRoot,path);await mkdir(dirname(target),{recursive:true});
-  const staging=await mkdtemp(join(dirname(target),'.candidate-'));
-  const temporary=join(staging,'asset');
-  try{
-   const res=await fetch(`https://huggingface.co/${model}/resolve/${revision}/${path}`,{credentials:'omit',signal:AbortSignal.timeout(240000)});
-   if(!res.ok||!res.body)throw Error(`Asset HTTP ${res.status}: ${path}`);
-   const meter=integrityMeter(size,pin);
-   await pipeline(Readable.fromWeb(res.body),meter.stream,createWriteStream(temporary,{flags:'wx'}));
-   const receipt=meter.finish();await rename(temporary,target);
-   receipts.push({path,...receipt});
-  }finally{await rm(staging,{recursive:true,force:true});}
+  const receipt=await stageVerifiedAsset(join(targetRoot,path),size,pin,()=>openAsset(path,sourceDir));
+  receipts.push({path,...receipt});
  }
  return receipts;
 }

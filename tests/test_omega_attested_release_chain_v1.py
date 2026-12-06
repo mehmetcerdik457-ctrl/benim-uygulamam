@@ -2,10 +2,13 @@ import base64
 import hashlib
 import importlib
 import json
+import subprocess
+import sys
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from scripts.omega_attested_release_chain_v1 import verify_bundle
 
 
 def digest(data):
@@ -74,3 +77,82 @@ def test_missing_trusted_context_denied(tmp_path):
     keys, expected, payload = fixture(tmp_path)
     del expected['challenge']
     assert not verify(tmp_path, sign(payload, keys), expected)['attestation_verified']
+
+
+def bundle_fixture(root, *, reuse_build_log=False):
+    keys, expected, payload = fixture(root)
+    paths = {}
+    for role in ('artifact', 'rollback', 'acceptance'):
+        data = f'synthetic {role} file'.encode()
+        paths[role] = f'{role}.bin'
+        (root / paths[role]).write_bytes(data)
+        expected[f'{role}_sha256'] = digest(data)
+    if reuse_build_log:
+        paths['artifact'] = 'build.log'
+        expected['artifact_sha256'] = digest((root / 'build.log').read_bytes())
+    payload.update(expected)
+    return sign(payload, keys), expected, paths
+
+
+def test_release_bundle_binds_actual_files(tmp_path):
+    receipt, expected, paths = bundle_fixture(tmp_path)
+    result = verify_bundle(receipt, tmp_path, tmp_path / 'auditor.pem', tmp_path / 'owner.pem', expected, paths)
+    assert result == {'attestation_verified': True, 'bundle_files_verified': True, 'production_accepted': False}
+
+
+@pytest.mark.parametrize('role', ['artifact', 'rollback', 'acceptance'])
+def test_release_bundle_rejects_replaced_file(tmp_path, role):
+    receipt, expected, paths = bundle_fixture(tmp_path)
+    (tmp_path / paths[role]).write_bytes(b'replaced fixture')
+    result = verify_bundle(receipt, tmp_path, tmp_path / 'auditor.pem', tmp_path / 'owner.pem', expected, paths)
+    assert result == {'attestation_verified': True, 'bundle_files_verified': False, 'production_accepted': False}
+
+
+@pytest.mark.parametrize('case', ['symlink', 'hardlink', 'missing_role'])
+def test_release_bundle_rejects_ambiguous_or_incomplete_paths(tmp_path, case):
+    receipt, expected, paths = bundle_fixture(tmp_path)
+    if case == 'symlink':
+        (tmp_path / 'link').symlink_to(tmp_path / paths['artifact'])
+        paths['artifact'] = 'link'
+    elif case == 'hardlink':
+        (tmp_path / 'link').hardlink_to(tmp_path / paths['artifact'])
+        paths['artifact'] = 'link'
+    else:
+        del paths['rollback']
+    result = verify_bundle(receipt, tmp_path, tmp_path / 'auditor.pem', tmp_path / 'owner.pem', expected, paths)
+    assert not result['bundle_files_verified']
+    assert not result['production_accepted']
+
+
+def test_release_bundle_rejects_stage_log_reuse_even_with_matching_digest(tmp_path):
+    receipt, expected, paths = bundle_fixture(tmp_path, reuse_build_log=True)
+    result = verify_bundle(receipt, tmp_path, tmp_path / 'auditor.pem', tmp_path / 'owner.pem', expected, paths)
+    assert result == {'attestation_verified': True, 'bundle_files_verified': False, 'production_accepted': False}
+
+
+def test_release_bundle_cli_fails_closed_on_artifact_mismatch(tmp_path):
+    receipt, expected, paths = bundle_fixture(tmp_path)
+    for name, data in [('receipt', receipt), ('expected', expected), ('bundle-paths', paths)]:
+        (tmp_path / f'{name}.json').write_text(json.dumps(data), encoding='utf-8')
+    common = [
+        sys.executable, '-m', 'scripts.omega_attested_release_chain_v1',
+        '--root', str(tmp_path), '--receipt', str(tmp_path / 'receipt.json'),
+        '--expected', str(tmp_path / 'expected.json'),
+        '--owner-key', str(tmp_path / 'owner.pem'), '--auditor-key', str(tmp_path / 'auditor.pem'),
+    ]
+    verified = subprocess.run(
+        common + ['--bundle-paths', str(tmp_path / 'bundle-paths.json')],
+        capture_output=True, text=True, check=True, timeout=15,
+    )
+    assert json.loads(verified.stdout)['bundle_files_verified']
+    (tmp_path / paths['artifact']).write_bytes(b'replaced fixture')
+    denied = subprocess.run(
+        common + ['--bundle-paths', str(tmp_path / 'bundle-paths.json')],
+        capture_output=True, text=True, timeout=15,
+    )
+    assert denied.returncode == 1
+    assert json.loads(denied.stdout) == {
+        'attestation_verified': True, 'bundle_files_verified': False, 'production_accepted': False,
+    }
+    receipt_only = subprocess.run(common, capture_output=True, text=True, check=True, timeout=15)
+    assert json.loads(receipt_only.stdout) == {'attestation_verified': True, 'production_accepted': False}
