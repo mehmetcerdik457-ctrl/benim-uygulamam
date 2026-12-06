@@ -4,6 +4,7 @@ import json
 import pytest
 import provider_registry
 import server
+from test_backend_owner_v1 import gate
 from test_provider_registry import routed, run_signed, lookup
 
 
