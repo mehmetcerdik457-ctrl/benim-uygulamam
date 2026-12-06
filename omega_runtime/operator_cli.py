@@ -59,14 +59,26 @@ def run(args):
         else:
             os.close(fd)
         return {"paused": True}
-    if args.action == "resume":
-        marker.unlink(missing_ok=True)
-        return {"paused": False}
 
     owner = f"local-user-{os.getuid()}"
     Lane, LaneCoordinator = load_coordinator()
     coordinator = LaneCoordinator(state / "tasks.sqlite3", owner, stop_requested=marker.exists)
     try:
+        def control_status():
+            paused = marker.exists()
+            emergency_stopped = coordinator.emergency_stopped(owner)
+            return {"paused": paused, "emergency_stopped": emergency_stopped,
+                    "effective_stopped": paused or emergency_stopped}
+
+        if args.action == "emergency-stop":
+            coordinator.request_stop(owner)
+            return control_status()
+        if args.action == "resume":
+            # Verify the database owner and durable control before clearing the
+            # reversible marker. Resume never changes the database stop latch.
+            coordinator.emergency_stopped(owner)
+            marker.unlink(missing_ok=True)
+            return control_status()
         if args.action == "submit":
             raw = sys.stdin.buffer.read(1025)
             if len(raw) > 1024:
@@ -76,7 +88,7 @@ def run(args):
                 raise ValueError("Genel test metni gerekli")
             return coordinator.submit(owner, Lane.CODE_EXECUTION, args.idempotency_key, text)
         if args.action == "list":
-            return {**coordinator.list_jobs(owner, limit=args.limit, after=args.after), "paused": marker.exists()}
+            return {**coordinator.list_jobs(owner, limit=args.limit, after=args.after), **control_status()}
         if args.action == "inspect":
             return coordinator.describe(owner, args.job_id)
         if args.action == "approve":
@@ -125,7 +137,8 @@ def main():
     batch.add_argument("--max-steps", type=int, default=1)
     batch.add_argument("--max-seconds", type=float, default=5.0)
     commands.add_parser("pause", help="Sonraki görev başlatmalarını kalıcı olarak duraklat")
-    commands.add_parser("resume", help="Duraklatmayı kaldır")
+    commands.add_parser("resume", help="Normal duraklatmayı kaldır; acil durdurmayı kaldırmaz")
+    commands.add_parser("emergency-stop", help="Kalıcı acil durdurma; yeni görev başlatmayı engeller")
     args = parser.parse_args()
 
     os.umask(0o077)
