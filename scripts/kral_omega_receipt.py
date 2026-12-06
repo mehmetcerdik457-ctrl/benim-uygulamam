@@ -18,7 +18,7 @@ CHUNK_SIZE = 64 * 1024
 SCHEMA = "kral-omega-engineering-v1"
 FIELDS = {"schema", "kral_commit", "omega_commit", "suite",
           "artifact_sha256", "tests_total", "tests_passed", "mode"}
-SUITES = {"python-unit", "android-emulator", "contract-fixture"}
+SUITES = {"python-unit", "android-emulator", "contract-fixture", "source-inspection"}
 
 
 def _pairs(pairs):
@@ -116,6 +116,14 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "too large"):
             verify_artifact(stream, digest, limit=len(payload))
         self.assertEqual(stream.tell(), len(payload) + 1)
+
+    def test_source_inspection_is_engineering_only(self):
+        self.doc.update(suite="source-inspection", tests_total=50, tests_passed=50)
+        self.assertEqual(self.assess()["classification"], "ENGINEERING_ONLY")
+        self.assertEqual(self.assess()["acceptance"], "NOT_EVALUATED")
+        self.doc["suite"] = "unrecognized"
+        with self.assertRaisesRegex(ValueError, "unknown suite"):
+            self.assess()
 
     def test_checkout_mismatch(self):
         self.doc["omega_commit"] = "4"*40
