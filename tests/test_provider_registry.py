@@ -63,7 +63,7 @@ def test_registry_is_local_read_only_and_redacts_configuration(routed, monkeypat
     monkeypatch.setattr(server, "_external_json", lambda request: calls.append(request))
     status, report = lookup(gate)
     assert status == 200
-    assert {item["id"] for item in report["providers"]} == {"openai", "gemini", "anthropic", "deepseek", "local", "research"}
+    assert {item["id"] for item in report["providers"]} == {"openai", "gemini", "anthropic", "deepseek", "grok", "local", "research"}
     entry = gemini(gate)
     assert entry["configured"] and entry["observation"] == "UNTESTED"
     assert entry["credential_reference"] == "GEMINI_API_KEY"
