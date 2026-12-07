@@ -1,0 +1,73 @@
+name: OMEGA PG18 isolated task engine
+on:
+  push:
+    branches: [candidate/omega-pg18-task-engine-20261207]
+  pull_request:
+    paths:
+      - 'omega_mvi/orchestration/**'
+      - 'omega_core/003_task_runtime_pg18.sql'
+      - 'tests/test_pg18*.py'
+      - '.github/workflows/omega-pg18-task-engine.yml'
+permissions:
+  contents: read
+jobs:
+  pg18-task-engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: omega_task_test
+          POSTGRES_USER: ci_admin
+          POSTGRES_PASSWORD: ci-disposable-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci_admin -d omega_task_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      OMEGA_PG18_TEST_DSN: postgresql://omega_task_test_runtime:ci-runtime-only@127.0.0.1:5432/omega_task_test
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: python -m pip install 'psycopg[binary]>=3.2,<3.4' 'pytest>=8,<10'
+      - name: Isolated migration and non-admin test role
+        env:
+          CI_ADMIN_DSN: postgresql://ci_admin:ci-disposable-only@127.0.0.1:5432/omega_task_test
+        run: |
+          python - <<'PY'
+          import os, psycopg
+          from pathlib import Path
+          with psycopg.connect(os.environ['CI_ADMIN_DSN'], autocommit=True) as c:
+              assert c.info.server_version//10000==18
+              assert c.execute('SELECT current_database()').fetchone()[0]=='omega_task_test'
+              c.execute(Path('omega_core/003_task_runtime_pg18.sql').read_text())
+              c.execute("CREATE ROLE omega_task_test_runtime LOGIN PASSWORD 'ci-runtime-only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
+              c.execute('GRANT omega_task_service TO omega_task_test_runtime')
+              c.execute('CREATE SCHEMA omega_task_test_fixture')
+              c.execute('CREATE TABLE omega_task_test_fixture.effects(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, task_id uuid NOT NULL, stage text NOT NULL)')
+              c.execute('GRANT USAGE ON SCHEMA omega_task_test_fixture TO omega_task_test_runtime')
+              c.execute('GRANT SELECT, INSERT ON omega_task_test_fixture.effects TO omega_task_test_runtime')
+          PY
+      - name: Run real PG18 and policy contracts; no skips accepted
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=. python -m pytest -q tests/test_pg18_policy.py tests/test_pg18_engine.py --junitxml=pg18-results.xml
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          suites=list(ET.parse('pg18-results.xml').getroot().iter('testsuite'))
+          assert sum(int(s.get('tests','0')) for s in suites)==15
+          assert all(int(s.get(k,'0'))==0 for s in suites for k in ('failures','errors','skipped'))
+          print('OMEGA_PG18_DISPOSABLE_CONTRACTS=15_PASS_0_SKIP')
+          PY
+          git rev-parse HEAD > pg18-source-sha.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pg18-task-engine-evidence
+          path: |
+            pg18-results.xml
+            pg18-source-sha.txt
+          if-no-files-found: error
