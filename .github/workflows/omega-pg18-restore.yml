@@ -1,0 +1,138 @@
+name: OMEGA PG18 isolated backup restore
+on:
+  pull_request:
+    paths:
+      - 'omega_core/**'
+      - '.github/workflows/omega-pg18-restore.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pg18-backup-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Independent disposable PostgreSQL 18 clusters
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="omega-src-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          dst="omega-dst-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          work="$(mktemp -d)"
+          cleanup() {
+            docker rm -f -v "$src" "$dst" >/dev/null 2>&1 || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          docker pull postgres:18-alpine
+          docker run -d --network none --name "$src" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER=ci_admin -e POSTGRES_DB=omega_source postgres:18-alpine
+          docker run -d --network none --name "$dst" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER=ci_admin -e POSTGRES_DB=omega_restore postgres:18-alpine
+          ready() {
+            for i in $(seq 1 60); do
+              if docker exec "$1" pg_isready -h 127.0.0.1 -U ci_admin -d "$2" >/dev/null; then return 0; fi
+              sleep 1
+            done
+            return 1
+          }
+          ready "$src" omega_source
+          ready "$dst" omega_restore
+          source_sql() { docker exec -i "$src" psql -X -v ON_ERROR_STOP=1 -U ci_admin -d omega_source "$@"; }
+          restore_sql() { docker exec -i "$dst" psql -X -v ON_ERROR_STOP=1 -U ci_admin -d omega_restore "$@"; }
+          test "$(source_sql -Atc 'SELECT current_database()')" = omega_source
+          test "$(restore_sql -Atc 'SELECT current_database()')" = omega_restore
+          test "$(restore_sql -Atc "SELECT to_regnamespace('schema4') IS NULL")" = t
+          source_sql -c 'SELECT version()'
+          source_sql < omega_core/001_init_omega.sql
+          source_sql < omega_core/002_request_nonces.sql
+          source_sql < omega_core/test_schema4.sql
+          source_sql <<'SQL'
+          INSERT INTO schema4.core_entities(entity_key,payload) VALUES ('backup-live','{"fixture":true}'),('backup-deleted','{"fixture":false}');
+          DELETE FROM schema4.core_entities WHERE entity_key='backup-deleted';
+          INSERT INTO schema4.request_nonces(device_id,nonce) VALUES ('synthetic-device','00112233445566778899aabbccddeeff');
+          SQL
+          docker exec "$src" pg_dump -U ci_admin -Fc -d omega_source > "$work/backup.dump"
+          test -s "$work/backup.dump"
+          sha256sum "$work/backup.dump"
+          restore_sql <<'SQL'
+          CREATE ROLE omega_core_service NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          CREATE ROLE omega_core_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          SQL
+          docker exec -i "$dst" pg_restore --exit-on-error --single-transaction -U ci_admin -d omega_restore < "$work/backup.dump"
+          query="SELECT jsonb_build_object('entities',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM schema4.core_entities x),'tombstones',(SELECT jsonb_agg(to_jsonb(x) ORDER BY tombstone_id) FROM schema4.tombstone_records x),'nonces',(SELECT jsonb_agg(to_jsonb(x) ORDER BY device_id,nonce) FROM schema4.request_nonces x))"
+          source_sql -Atc "$query" > "$work/source.json"
+          restore_sql -Atc "$query" > "$work/restore.json"
+          cmp "$work/source.json" "$work/restore.json"
+          test "$(restore_sql -Atc 'SELECT count(*) FROM schema4.core_entities')" = 1
+          test "$(restore_sql -Atc 'SELECT count(*) FROM schema4.tombstone_records')" = 1
+          test "$(restore_sql -Atc 'SELECT count(*) FROM schema4.request_nonces')" = 1
+          restore_sql < omega_core/test_schema4.sql
+          test "$(restore_sql -Atc "SELECT has_table_privilege('omega_core_readonly','schema4.core_entities','DELETE')")" = f
+          test "$(restore_sql -Atc "SELECT has_table_privilege('omega_core_service','schema4.tombstone_records','DELETE')")" = f
+          echo "OMEGA_PG18_INDEPENDENT_BACKUP_RESTORE=PASS"
+          # Install dependencies before entering the isolated DB network.
+          docker pull python:3.12-slim
+          mkdir -p "$work/deps"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$work/deps:/deps" python:3.12-slim python -m pip install --disable-pip-version-check --no-cache-dir --target /deps 'fastapi>=0.115,<1' 'psycopg[binary]>=3.2,<3.4' 'cryptography>=44,<50' 'httpx>=0.27,<1'
+          restore_sql <<'SQL'
+          CREATE ROLE omega_http LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+          GRANT omega_core_service TO omega_http;
+          SQL
+          # Only share the destination container's isolated loopback network.
+          # Local trust authentication is a disposable fixture, never a deployment setting.
+          docker run --rm -i --network "container:$dst" --read-only --tmpfs /tmp -v "$PWD:/repo:ro" -v "$work/deps:/deps:ro" -w /repo -e PYTHONPATH=/deps:/repo -e PYTHONDONTWRITEBYTECODE=1 python:3.12-slim python - <<'PY'
+          import base64
+          import json
+          import time
+          from uuid import uuid4
+          from cryptography.hazmat.primitives import hashes, serialization
+          from cryptography.hazmat.primitives.asymmetric import ec
+          from fastapi.testclient import TestClient
+          from psycopg import connect
+          from omega_core.main import create_app
+          from omega_core.security import message
+
+          dsn = "postgresql://omega_http@127.0.0.1:5432/omega_restore"
+          admin_dsn = "postgresql://ci_admin@127.0.0.1:5432/omega_restore"
+          device = "synthetic-device"
+          key = ec.generate_private_key(ec.SECP256R1())
+          pem = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+          path = "/api/v1/entities"
+          body = json.dumps({"entity_key": "post-restore-api", "payload": {"fixture": True}}).encode()
+
+          def signed(path, body, nonce=None):
+              stamp = str(int(time.time()))
+              nonce = nonce or uuid4().hex
+              payload = message(device, "POST", path, stamp, nonce, body)
+              signature = base64.b64encode(key.sign(payload, ec.ECDSA(hashes.SHA256()))).decode()
+              return {"x-device-id": device, "x-omega-timestamp": stamp, "x-omega-nonce": nonce, "x-omega-signature": signature}
+
+          with TestClient(create_app(dsn, device, pem)) as client:
+              health = client.get("/api/health")
+              assert health.status_code == 200 and health.json()["production_accepted"] is False
+              assert client.post(path, content=body).status_code == 401
+              replay = client.post(path, content=body, headers=signed(path, body, "00112233445566778899aabbccddeeff"))
+              assert replay.status_code == 409 and replay.json()["detail"] == "REPLAY_REJECTED", replay.text
+              h = signed(path, body)
+              assert client.post(path, content=b"{}", headers=h).status_code == 401
+              response = client.post(path, content=body, headers=h)
+              assert response.status_code == 201, response.text
+              uid = response.json()["id"]
+              assert client.post(path, content=body, headers=h).status_code == 409
+              with connect(dsn) as conn:
+                  assert conn.execute("SELECT current_database(), current_user").fetchone() == ("omega_restore", "omega_http")
+                  assert conn.execute("SELECT payload FROM schema4.core_entities WHERE id=%s", (uid,)).fetchone() == ({"fixture": True},)
+                  conn.execute("DELETE FROM schema4.core_entities WHERE id=%s", (uid,))
+                  tid = conn.execute("SELECT tombstone_id FROM schema4.tombstone_records WHERE record_id=%s", (uid,)).fetchone()[0]
+              restore_path = f"/api/v1/tombstone/restore/{tid}"
+              restored = client.post(restore_path, content=b"", headers=signed(restore_path, b""))
+              assert restored.status_code == 200, restored.text
+              assert restored.json() == {"restored_id": uid, "new_version": 2}
+              assert client.post(restore_path, content=b"", headers=signed(restore_path, b"")).status_code == 409
+          with TestClient(create_app(admin_dsn, device, pem)) as rejected:
+              response = rejected.get("/api/health")
+              assert response.status_code == 503 and response.json()["detail"] == "DATABASE_ROLE_REJECTED", response.text
+          print("OMEGA_PG18_RESTORED_SIGNED_API=PASS")
+          PY

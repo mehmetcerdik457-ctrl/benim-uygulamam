@@ -52,6 +52,17 @@ class SignedDeploymentReceiptTests(unittest.TestCase):
         with self.assertRaises(ReceiptError):
             self.verify(environment="production")
 
+    def test_validly_signed_old_commit_rejected_for_new_candidate(self):
+        # Both signatures remain valid for the old commit, but not for the candidate.
+        with self.assertRaisesRegex(ReceiptError, "receipt target mismatch"):
+            self.verify(commit="f" * 40)
+
+    def test_changed_source_commit_cannot_reuse_original_signatures(self):
+        self.receipt["source_commit"] = "f" * 40
+        # Even if the caller expects the new commit, the old signatures must fail.
+        with self.assertRaisesRegex(ReceiptError, "receipt signature verification failed"):
+            self.verify(commit="f" * 40)
+
     def test_wrong_artifact_rejected(self):
         with self.assertRaises(ReceiptError):
             self.verify(artifact_sha256="e" * 64)
