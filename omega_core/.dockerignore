@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!requirements-container.txt
+!main.py
+!security.py
+!container_entry.py

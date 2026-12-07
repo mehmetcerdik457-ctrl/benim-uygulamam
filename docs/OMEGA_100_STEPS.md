@@ -146,3 +146,5 @@ Bir madde ancak ilgili kod/değişiklik, başarılı otomatik test veya gerçek 
 - Bilinmeyen yetki varsayılmaz; yıkıcı işlemler ve üretim değişiklikleri uygun onay kapısına tabidir.
 - Fiziksel cihaz, staging deployment, rollback ve Billing kanıtları gerçek ortamdan alınır.
 - Üretime hazır olma beyanı ancak tüm zorunlu kabul kapıları geçildiğinde yapılır.
+
+Ek hedefler ve tarihsel aday kanıtı: [OMEGA 100+3 durum kaydı](OMEGA_100_STATUS_TUR48.md). Bu ek, 100 maddelik kontrol listesinin veya bağımsız kabulün parçası değildir.
