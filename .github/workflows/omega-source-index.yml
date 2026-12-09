@@ -5,6 +5,9 @@ on:
       - 'integration/omega-pr164-consolidation'
     paths:
       - 'scripts/omega_source_index.py'
+      - 'scripts/omega_git_provenance.py'
+      - 'backend/metadata.py'
+      - 'tests/test_omega_git_provenance.py'
       - 'tests/test_omega_source_index.py'
       - 'tests/test_omega_snapshot_checksums.py'
       - '.github/workflows/omega-source-index.yml'
@@ -25,7 +28,7 @@ jobs:
       - name: Source index contract
         run: |
           mkdir -p index_evidence
-          python -m pytest -q tests/test_omega_source_index.py tests/test_omega_snapshot_checksums.py --junitxml=index_evidence/junit.xml
+          python -m pytest -q tests/test_omega_source_index.py tests/test_omega_snapshot_checksums.py tests/test_omega_git_provenance.py tests/test_metadata_read_scope.py tests/test_omega_metadata.py tests/test_metadata_freshness.py --junitxml=index_evidence/junit.xml
           git rev-parse HEAD > index_evidence/source_commit.txt
           python scripts/omega_source_index.py --repo . --commit "$(cat index_evidence/source_commit.txt)" --classify > index_evidence/classification.json
           python scripts/omega_source_index.py --repo . --commit "$(git rev-parse HEAD)" --previous "$(git rev-parse HEAD^)" --checksums --include-path scripts/omega_source_index.py --include-path docs/OMEGA_SCOPED_CHECKSUMS_TR.md --hash-content > index_evidence/checksums.json

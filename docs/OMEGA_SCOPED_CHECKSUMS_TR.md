@@ -23,3 +23,18 @@ başarı üretmez. Dosya başına 256 KiB, toplam 4 MiB içerik sınırı ve 15 
 Git okuma bütçesi vardır. Hash'ler anonimleştirme veya imza değildir: düşük
 entropili gizli içerikleri hash'lemek ya da bu dizini herkese açık paylaşmak
 uygun değildir. Bu yerel kanıt üretim kabulü veya Drive/disk kapsamı değildir.
+
+## Yerel provenance kaydı (OMEGA-020)
+
+Yetkili yerel çağıran, `scripts.omega_git_provenance.record_git_snapshot` ile
+dizini mevcut SQLite `MetadataStore` tablosuna bağlayabilir. Checkout ve dosya
+kapsamını çağıran yetkilendirir; bu işlev HTTP uç noktası değildir ve OAuth izni
+vermez. Depo ve sahip için ham hesap bilgisi değil, ayrı 64 karakterli opak
+kimlikler kullanılır. SHA ve dosya özeti aynı kaynağı tekrar tanımlamaya yarar;
+sahip, depo veya commit değişirse kaynak kimliği değişir.
+
+Bir dosya reddedilirse bütün toplu yazma geri alınır. İçerik özeti yalnızca
+`hash_content=True` ile sabitlenir ve sahip, izin düzeyi ve saklama süresi
+kontrolleri geçilirse okunabilir. Kayıt zamanı güvenilen saatten gelir. Süresi
+dolan kayıtların görünmemesi fiziksel silme, üretim kabulü veya dış erişim
+kanıtı değildir.

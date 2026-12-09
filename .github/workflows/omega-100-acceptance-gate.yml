@@ -61,7 +61,7 @@ jobs:
       - name: Resolve recorded engineering checkpoints without production promotion
         run: |
           python scripts/omega_review_matrix.py --checkpoint-commit "$(git rev-parse HEAD)" > omega-engineering-review.json
-          python -c 'import json; d=json.load(open("omega-engineering-review.json")); assert d["engineering_checkpoint_count"] == 2; assert d["production_accepted_count"] == 0; assert all(r["production_status"] == "BLOCKED" for r in d["rows"])'
+          python -c 'import json; d=json.load(open("omega-engineering-review.json")); assert d["engineering_checkpoint_count"] == 3; assert d["production_accepted_count"] == 0; assert all(r["production_status"] == "BLOCKED" for r in d["rows"])'
       - name: Print explicit inventory verdict (not release permission)
         run: echo 'This successful job validates the acceptance inventory only; it never authorizes deployment.'
 

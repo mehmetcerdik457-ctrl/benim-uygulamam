@@ -110,8 +110,10 @@ class MetadataStore:
             raise ValueError('invalid read time') from None
         rows = self.db.execute('''
             SELECT p.source_id, p.source_type, p.owner_id, p.access_level,
-                   p.verified_at, p.retention_days, f.provider, f.risk, f.state
-            FROM provenance p LEFT JOIN findings f ON f.source_id=p.source_id
+                   p.verified_at, p.retention_days, c.checksum, f.provider, f.risk, f.state
+            FROM provenance p
+            LEFT JOIN provenance_checksums c ON c.source_id=p.source_id
+            LEFT JOIN findings f ON f.source_id=p.source_id
             WHERE p.source_id=? AND p.owner_id=?
             ORDER BY f.provider, f.risk
         ''', (source_id, owner_id)).fetchall()
@@ -124,7 +126,10 @@ class MetadataStore:
         age = now - verified
         if age.total_seconds() < 0 or age.days >= row[5]:
             return None
-        return dict(zip(('source_id', 'source_type', 'owner_id', 'access_level',
+        result = dict(zip(('source_id', 'source_type', 'owner_id', 'access_level',
                          'verified_at', 'retention_days'), row[:6]),
-                    findings=[dict(zip(('provider', 'risk', 'state'), r[6:]))
-                              for r in rows if r[6] is not None])
+                    findings=[dict(zip(('provider', 'risk', 'state'), r[7:]))
+                              for r in rows if r[7] is not None])
+        if row[6] is not None:
+            result['checksum_sha256'] = row[6]
+        return result
