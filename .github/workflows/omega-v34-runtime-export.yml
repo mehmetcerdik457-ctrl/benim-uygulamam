@@ -1,5 +1,11 @@
 name: OMEGA V34 runtime source export
 on:
+  push:
+    branches:
+      - 'integration/omega-pr164-consolidation'
+    paths:
+      - 'omega_runtime/**'
+      - '.github/workflows/omega-v34-runtime-export.yml'
   pull_request:
     paths:
       - 'scripts/omega_v34_runtime_export.py'
@@ -18,10 +24,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: python -m pip install 'brotli>=1.1,<2'
+      - run: python -m pip install 'brotli>=1.1,<2' -r requirements.txt
       - run: python scripts/omega_v34_runtime_export.py
       - name: Verify V34 orchestration and the verified local MCP transport
         run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/v34_runtime_candidate:$PWD" python -m unittest omega_runtime.ci_lane_contract omega_runtime.ci_operator_contract omega_runtime.ci_mcp_contract -v
+      - name: Exercise signed local dispatch in independent processes
+        run: python -B -m unittest omega_runtime.ci_signed_operator_contract -v
       - name: Execute bounded local queue and preserve actual task receipts
         run: python -B omega_runtime/ci_task_receipts.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

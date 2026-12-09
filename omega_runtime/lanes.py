@@ -1,9 +1,11 @@
 """Local single-owner V34 adapter; identities must be verified by the caller.
 Only public fixture integrity checks are executable. No shell, network or LLM.
 """
+import hashlib
 import hmac
 import json
 import time
+from secrets import token_hex
 from threading import Event
 from enum import Enum
 from pathlib import Path
@@ -11,6 +13,7 @@ from omega_queue import Queue
 from omega_pipeline import Pipeline, Reviewer
 from omega_policy import PolicyEngine
 from omega_atomic_worker import AtomicAuditedWorker
+from omega_audit_chain import GENESIS, canonical
 
 class Lane(str, Enum):
     CODE_EXECUTION='CODE_EXECUTION'
@@ -35,6 +38,12 @@ class LaneCoordinator:
             self._check_owners()
             self.pipeline=Pipeline(self.queue,PolicyEngine({owner}))
             self.worker=AtomicAuditedWorker(self.queue,clock=lambda:int(time.time()))
+            self.queue.db.execute("""CREATE TABLE IF NOT EXISTS signed_lane_config_v1 (
+                singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+                audience TEXT NOT NULL, owner_key BLOB NOT NULL, auditor_key BLOB NOT NULL)""")
+            self.queue.db.execute("""CREATE TABLE IF NOT EXISTS signed_lane_nonces_v1 (
+                nonce TEXT PRIMARY KEY, job_id TEXT NOT NULL UNIQUE,
+                permit_sha256 TEXT NOT NULL, consumed_at INTEGER NOT NULL)""")
         except Exception:
             self.queue.close()
             raise
@@ -60,9 +69,93 @@ class LaneCoordinator:
         state=self.queue.status_for_owner(result['id'],self.owner)
         return {'id':result['id'],'lane':Lane.CODE_EXECUTION.value,'status':state['status']}
 
+    def _signed_config(self):
+        return self.queue.db.execute(
+            "SELECT audience,owner_key,auditor_key FROM signed_lane_config_v1 WHERE singleton=1"
+        ).fetchone()
+
+    def configure_signed(self, principal, owner_key, auditor_key):
+        """Enroll separate public keys on a fresh, dedicated local queue."""
+        self._auth(principal)
+        if (type(owner_key) is not bytes or type(auditor_key) is not bytes
+                or len(owner_key) != 32 or len(auditor_key) != 32 or owner_key == auditor_key):
+            raise ValueError("independent signing keys required")
+        def enroll():
+            current = self._signed_config()
+            if current:
+                if current[1:] != (owner_key, auditor_key):
+                    raise ValueError("signed queue keys already configured")
+                return {"audience": current[0], "mode": "SIGNED_LOCAL"}
+            if self.queue.db.execute("SELECT 1 FROM jobs LIMIT 1").fetchone():
+                raise ValueError("configure signed mode on a dedicated empty queue")
+            audience = token_hex(24)
+            self.queue.db.execute("INSERT INTO signed_lane_config_v1 VALUES (1,?,?,?)",
+                                  (audience, owner_key, auditor_key))
+            return {"audience": audience, "mode": "SIGNED_LOCAL"}
+        return self.queue._tx(enroll)
+
+    def run_signed(self, principal, permit, signatures):
+        """Verify permit and commit nonce, exact job result and audit event together."""
+        self._auth(principal)
+        from omega_runtime.local_execution_claim import ClaimError, signed_bytes, validate_execution_permit
+        permit = permit.copy() if type(permit) is dict else permit
+        signatures = signatures.copy() if type(signatures) is dict else signatures
+        with self.queue.lock:
+            config = self._signed_config()
+        if config is None:
+            raise ClaimError("signed local queue not configured")
+        issued, expires = validate_execution_permit(permit, signatures, config[0], config[1:])
+        def dispatch():
+            if self._stopped():
+                raise ClaimError("signed local queue paused")
+            self._check_owners()
+            now = int(time.time())
+            if not issued <= now < expires:
+                raise ClaimError("execution permit expired or not yet valid")
+            db = self.queue.db
+            ident, nonce = permit["task"], permit["nonce"]
+            if db.execute("SELECT 1 FROM signed_lane_nonces_v1 WHERE nonce=?", (nonce,)).fetchone():
+                raise ClaimError("execution nonce already consumed")
+            state = self.queue.status_for_owner(ident, self.owner)
+            if state["status"] != "WAITING_APPROVAL":
+                raise ClaimError("signed job is not awaiting approval")
+            plan = self._verified_plan(ident)
+            if plan["operation"] != "sha256_text" or not hmac.compare_digest(
+                    plan["expected_sha256"], permit["plan_sha256"]):
+                raise ClaimError("execution plan does not match signed permit")
+            if not self.worker.verify():
+                raise RuntimeError("audit chain invalid")
+            payload = json.loads(db.execute("SELECT payload FROM jobs WHERE id=?", (ident,)).fetchone()[0])
+            digest = hashlib.sha256(payload["text"].encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(digest, plan["expected_sha256"]):
+                raise ClaimError("execution payload does not match plan")
+            if self._stopped():
+                raise ClaimError("signed local queue paused")
+            if db.execute("""UPDATE jobs SET status='DONE',attempts=attempts+1
+                      WHERE id=? AND owner=? AND status='WAITING_APPROVAL'""",
+                      (ident, self.owner)).rowcount != 1:
+                raise ClaimError("signed job no longer available")
+            db.execute("INSERT INTO signed_lane_nonces_v1 VALUES (?,?,?,?)",
+                       (nonce,ident,hashlib.sha256(signed_bytes(permit,"audit")).hexdigest(),now))
+            previous = db.execute("SELECT seq,event_hash FROM atomic_audit_events ORDER BY seq DESC LIMIT 1").fetchone()
+            seq, prior = (previous[0]+1, previous[1]) if previous else (1,GENESIS)
+            body = {"seq":seq,"ts":now,"job_id":ident,"status":"DONE","prev_hash":prior}
+            event = hashlib.sha256(canonical(body).encode("utf-8")).hexdigest()
+            db.execute("INSERT INTO atomic_audit_events VALUES (?,?,?,?,?,?)",
+                       (seq,now,ident,"DONE",prior,event))
+            result = {"id":ident,"status":"DONE","sha256":digest,"audit_event_sha256":event}
+            review = Reviewer().review(plan,result,self.queue)
+            if not review["accepted"]:
+                raise ClaimError("local reviewer rejected the result")
+            return {**result,"review":review,"review_lane":Lane.INSPECTOR_AUDIT.value,
+                    "independent_acceptance":False}
+        return self.queue._tx(dispatch)
+
     def approve(self, principal, ident, *, expected_sha256=None):
         self._auth(principal)
         with self.queue.lock:
+            if self._signed_config() is not None:
+                raise PermissionError("signed permit required for this queue")
             self.queue.status_for_owner(ident,self.owner)
             plan = self._verified_plan(ident)
             if expected_sha256 is not None and not hmac.compare_digest(
@@ -89,11 +182,15 @@ class LaneCoordinator:
                 if not self.worker.verify() or event[2] != job["status"]:
                     raise RuntimeError("audit chain invalid")
                 receipt = dict(zip(("sequence", "timestamp", "status", "sha256"), event))
+            permit = self.queue.db.execute(
+                "SELECT permit_sha256,consumed_at FROM signed_lane_nonces_v1 WHERE job_id=?", (ident,)
+            ).fetchone()
             return {
                 **job,
                 "lane": Lane.CODE_EXECUTION.value,
                 "plan": {"operation": plan["operation"], "expected_sha256": plan["expected_sha256"]},
                 "audit_event": receipt,
+                **({"signed_execution": {"permit_sha256":permit[0],"consumed_at":permit[1]}} if permit else {}),
                 "independent_acceptance": False,
             }
 
@@ -134,6 +231,8 @@ class LaneCoordinator:
     def run_one(self, principal):
         self._auth(principal)
         with self.queue.lock:
+            if self._signed_config() is not None:
+                raise PermissionError("signed permit required for this queue")
             if self._stopped():
                 return None
             self._check_owners()

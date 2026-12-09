@@ -48,6 +48,30 @@ def load_coordinator():
     return Lane, LaneCoordinator
 
 
+def _bounded_input(path, size_limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise ValueError("Düzenli izin dosyası gerekli")
+        data = f.read(size_limit + 1)
+        if len(data) > size_limit:
+            raise ValueError("İzin girdisi boyut sınırını aştı")
+    return data
+
+
+def _unique_json(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("Yinelenen JSON alanı")
+    return value
+
+
+def _hex(value, size):
+    if not isinstance(value, str) or not re.fullmatch(f"[a-f0-9]{{{size*2}}}",value):
+        raise ValueError("Geçersiz açık anahtar veya imza biçimi")
+    return bytes.fromhex(value)
+
+
 def run(args):
     state = private_state(args.state_dir)
     marker = state / "paused"
@@ -67,6 +91,16 @@ def run(args):
     Lane, LaneCoordinator = load_coordinator()
     coordinator = LaneCoordinator(state / "tasks.sqlite3", owner, stop_requested=marker.exists)
     try:
+        if args.action == "configure-signed":
+            return coordinator.configure_signed(owner,
+                _hex(_bounded_input(args.owner_public_hex,128).decode("ascii").strip(),32),
+                _hex(_bounded_input(args.auditor_public_hex,128).decode("ascii").strip(),32))
+        if args.action == "signed-run":
+            envelope = json.loads(_bounded_input(args.permit,8192),object_pairs_hook=_unique_json)
+            if type(envelope) is not dict or envelope.keys() != {"permit","signatures"} or type(envelope["signatures"]) is not dict:
+                raise ValueError("İmzalı izin zarfı geçersiz")
+            signatures = {role:_hex(data,64) for role,data in envelope["signatures"].items()}
+            return coordinator.run_signed(owner,envelope["permit"],signatures)
         if args.action == "submit":
             raw = sys.stdin.buffer.read(1025)
             if len(raw) > 1024:
@@ -124,6 +158,11 @@ def main():
     batch = commands.add_parser("run", help="Onaylı görevleri sınırlı bir grupta çalıştır")
     batch.add_argument("--max-steps", type=int, default=1)
     batch.add_argument("--max-seconds", type=float, default=5.0)
+    setup = commands.add_parser("configure-signed", help="Boş kuyrukta iki bağımsız Ed25519 açık anahtarı kaydet")
+    setup.add_argument("--owner-public-hex", required=True, type=Path)
+    setup.add_argument("--auditor-public-hex", required=True, type=Path)
+    signed = commands.add_parser("signed-run", help="Yalnız imzalı izinle belirtilen yerel SHA-256 görevini çalıştır")
+    signed.add_argument("--permit", required=True, type=Path)
     commands.add_parser("pause", help="Sonraki görev başlatmalarını kalıcı olarak duraklat")
     commands.add_parser("resume", help="Duraklatmayı kaldır")
     args = parser.parse_args()

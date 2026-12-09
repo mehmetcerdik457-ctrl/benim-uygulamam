@@ -31,6 +31,29 @@ def _match(value, pattern):
 def _keys_ok(owner, auditor):
     return type(owner) is bytes and type(auditor) is bytes and len(owner) == len(auditor) == 32 and owner != auditor
 
+def validate_execution_permit(permit, signatures, audience, keys):
+    """Verify role-separated permit signatures; caller enforces time in its transaction."""
+    if (not isinstance(permit, dict) or permit.keys() != FIELDS
+        or permit["schema"] != "omega.local.execution-claim.v1" or permit["purpose"] != "CLAIM_LOCAL_ONLY"
+        or permit["audience"] != audience
+        or not _match(permit["task"], r"[a-zA-Z0-9_-]{1,128}")
+        or not _match(permit["plan_sha256"], r"[a-f0-9]{64}")
+        or not _match(permit["nonce"], r"[a-f0-9]{64}")):
+        raise ClaimError("invalid execution permit")
+    issued, expires = permit["issued_at"], permit["expires_at"]
+    if type(issued) is not int or type(expires) is not int or not 1 <= expires-issued <= 120:
+        raise ClaimError("invalid execution window")
+    if (not isinstance(signatures, dict) or signatures.keys() != {"owner","auditor"}
+        or any(type(s) is not bytes or len(s) != 64 for s in signatures.values())):
+        raise ClaimError("two execution signatures required")
+    for role, key in zip(("owner","auditor"), keys):
+        try:
+            Ed25519PublicKey.from_public_bytes(key).verify(signatures[role], signed_bytes(permit,role))
+        except InvalidSignature as exc:
+            raise ClaimError("execution signature invalid") from exc
+    return issued, expires
+
+
 class LocalExecutionClaims:
     """Use a private durable filesystem; SQLite serializes independent runners."""
     def __init__(self, db_path, audience, *, owner_key, auditor_key):
@@ -78,24 +101,7 @@ class LocalExecutionClaims:
             permit = permit.copy()
         if type(signatures) is dict:
             signatures = signatures.copy()
-        if (not isinstance(permit, dict) or permit.keys() != FIELDS
-            or permit["schema"] != "omega.local.execution-claim.v1" or permit["purpose"] != "CLAIM_LOCAL_ONLY"
-            or permit["audience"] != self.audience
-            or not _match(permit["task"], r"[a-zA-Z0-9_-]{1,128}")
-            or not _match(permit["plan_sha256"], r"[a-f0-9]{64}")
-            or not _match(permit["nonce"], r"[a-f0-9]{64}")):
-            raise ClaimError("invalid execution permit")
-        issued, expires = permit["issued_at"], permit["expires_at"]
-        if type(issued) is not int or type(expires) is not int or not 1 <= expires-issued <= 120:
-            raise ClaimError("invalid execution window")
-        if (not isinstance(signatures, dict) or signatures.keys() != {"owner","auditor"}
-            or any(type(s) is not bytes or len(s) != 64 for s in signatures.values())):
-            raise ClaimError("two execution signatures required")
-        for role, key in zip(("owner","auditor"), self.keys):
-            try:
-                Ed25519PublicKey.from_public_bytes(key).verify(signatures[role], signed_bytes(permit,role))
-            except InvalidSignature as exc:
-                raise ClaimError("execution signature invalid") from exc
+        issued, expires = validate_execution_permit(permit, signatures, self.audience, self.keys)
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             now = int(time.time())

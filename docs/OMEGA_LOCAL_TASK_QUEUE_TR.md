@@ -27,3 +27,35 @@ güvenir. Genel test metni SQLite dosyasına yazılır. Özel belge, parola veya
 anahtar vermeyin. Seçilebilir işlem `sha256_text` ile sınırlıdır. Denetim
 olayı yerel bir zincir hash'i taşır. İmzalı Android Owner doğrulaması ve
 bağımsız kabul, ayrı iş akışlarıdır.
+
+## İki imzalı yerel kuyruk
+
+Eski işletim sistemi kullanıcı onaylı akış değişmedi. Ayrı ve boş bir
+durum dizininde imzalı modu önce iki bağımsız Ed25519 **açık** anahtarıyla
+etkinleştirin (her dosyada ham 32 bayt anahtarın küçük harfli 64 hex karakteri):
+
+```sh
+state="$HOME/.local/state/project-omega/signed-tasks"
+sh scripts/omega-task.sh --state-dir "$state" configure-signed \
+  --owner-public-hex /yerel/sahip-acik.hex --auditor-public-hex /yerel/denetci-acik.hex
+sh scripts/omega-task.sh --state-dir "$state" signed-run --permit /yerel/izin.json
+```
+
+İlk komut bu deftere özgü rastgele `audience` değerini verir. `submit` ile
+oluşan görev kimliği ve `inspect` çıktısındaki `plan.expected_sha256`, izin
+zarfının `task` ve `plan_sha256` alanlarına girer. Zarf, `permit` ve
+`signatures` nesnelerinden oluşur. İzin şeması
+`omega.local.execution-claim.v1`, amacı `CLAIM_LOCAL_ONLY`; yeni 32 baytlık
+nonce küçük harf hex, zamanlar UTC Unix saniyesi, geçerlilik en fazla 120
+saniyedir. `omega_runtime/local_execution_claim.py` içindeki `signed_bytes`
+sahip ve denetçi için farklı imzalanacak baytları tanımlar; imzalar küçük
+harfli 128 hex karakter olarak `owner` ve `auditor` alanlarına yazılır.
+Özel anahtarlar bu kuyruğa verilmez.
+
+İmzalı modda eski `approve` ve `run` ile yürütme yapılamaz. Yalnızca
+belirtilen görev için yerel `sha256_text` çalışır. Nonce, görev durumu,
+denetim zinciri ve inceleme aynı SQLite işleminde tamamlanır; bir yazma
+hatasında hiçbiri kalıcı olmaz. Duraklatma yeni çalıştırmayı engeller.
+Bu akış mevcut API’ye, harici araçlara veya üretim kabulüne yetki vermez.
+Defteri kopyalamak ya da eski bir yedeğe döndürmek tekrar korumasını
+korumaz; eski izinler için o kopyayı kullanmayın.
