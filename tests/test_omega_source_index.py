@@ -83,3 +83,43 @@ def test_syntax_error_is_not_reported_as_indexed(snapshots):
     p=run(repo,git(repo,"rev-parse","HEAD"))
     assert p.returncode!=0 and "INVALID_PYTHON" in p.stderr
     assert "SECRET_SENTINEL" not in p.stderr and not p.stdout
+
+
+def test_classifies_languages_without_opening_source_blobs(snapshots):
+    repo,old,_=snapshots
+    paths = {"sample.PYI":"PYTHON","x.MJS":"JAVASCRIPT","view.TSX":"TYPESCRIPT",
+             "tool.CXX":"CPP","script.BASH":"SHELL",".env.example":"CONFIG","a.yaml":"CONFIG",
+             "data.json":"STRUCTURED_JSON","package.json":"CONFIG","shared.h":"AMBIGUOUS_HEADER",
+             "run-no-extension":"UNKNOWN","profile.jsonl":"STRUCTURED_JSON","one\tline.sql":"SQL"}
+    for path in paths:
+        (repo/path).write_bytes(b"\x00\xff not valid source or a readable config; PRIVATE_SENTINEL")
+    git(repo,"add","-A"); git(repo,"commit","-qm","classify")
+    r=run(repo,git(repo,"rev-parse","HEAD"),"--previous",old,"--classify")
+    assert r.returncode==0,r.stderr
+    d=json.loads(r.stdout)
+    assert d["schema"]=="omega.committed-file-classification.v1"
+    assert d["file_contents_read"] is False
+    assert d["production_accepted"] is False
+    out={row["path_id"]:row for row in d["files"]}
+    assert {p:out[opaque(p)]["category"] for p in paths}==paths
+    assert opaque("linked.py") not in out
+    assert opaque("removed.py") in {x["path_id"] for x in d["removed"]}
+    assert out[opaque("code.py")]["change"]=="MODIFIED"
+    assert sum(d["counts"].values())==len(out)
+    assert "PRIVATE_SENTINEL" not in r.stdout+r.stderr and ".env.example" not in r.stdout
+    assert not d["source_executed"]
+
+
+def test_classification_also_denies_symbolic_ref(snapshots):
+    repo,_,_=snapshots
+    r=run(repo,"HEAD","--classify")
+    assert r.returncode==2 and not r.stdout and "INVALID_COMMIT" in r.stderr
+
+
+def test_classification_does_not_call_blob_reader(snapshots, monkeypatch):
+    from scripts import omega_source_index as m
+    repo,old,_=snapshots
+    def reject(*unused): raise AssertionError("file contents are out of scope")
+    monkeypatch.setattr(m.GitSnapshot,"blob",reject)
+    d=m.classify_snapshot(repo,old)
+    assert d["counts"]=={"PYTHON":3,"CONFIG":1}

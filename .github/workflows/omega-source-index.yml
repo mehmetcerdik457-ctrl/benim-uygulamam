@@ -1,5 +1,12 @@
 name: OMEGA committed source index
 on:
+  push:
+    branches:
+      - 'integration/omega-pr164-consolidation'
+    paths:
+      - 'scripts/omega_source_index.py'
+      - 'tests/test_omega_source_index.py'
+      - '.github/workflows/omega-source-index.yml'
   pull_request:
   workflow_dispatch:
 permissions:
@@ -18,8 +25,9 @@ jobs:
           mkdir -p index_evidence
           python -m pytest -q tests/test_omega_source_index.py --junitxml=index_evidence/junit.xml
           git rev-parse HEAD > index_evidence/source_commit.txt
+          python scripts/omega_source_index.py --repo . --commit "$(cat index_evidence/source_commit.txt)" --classify > index_evidence/classification.json
           cd index_evidence
-          sha256sum junit.xml source_commit.txt > SHA256SUMS.txt
+          sha256sum junit.xml source_commit.txt classification.json > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

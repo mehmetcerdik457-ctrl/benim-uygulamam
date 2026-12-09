@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only bounded index of explicitly selected committed Python snapshots.
+"""Read-only bounded committed Python index and polyglot file classification.
 
 Hashes hide raw identifiers in reports, but are not anonymization. Run only in
 an authorized, trusted local Git checkout. No source execution or worktree read.
@@ -66,7 +66,7 @@ class GitSnapshot:
                     p.kill()
                     p.wait()
         return bytes(buf)
-    def tree(self, commit):
+    def tree(self, commit, *, python_only=True):
         if not SHA.fullmatch(commit):
             raise IndexDenied("INVALID_COMMIT")
         if self.read(["cat-file","-t",commit],32).strip()!=b"commit":
@@ -79,7 +79,8 @@ class GitSnapshot:
             meta,path=row.split(b"\t",1)
             mode,typ,oid=meta.split()
             # Never dereference tracked symlinks or submodules.
-            if mode not in (b"100644",b"100755") or typ!=b"blob" or not path.endswith(b".py"):
+            if (mode not in (b"100644",b"100755") or typ!=b"blob"
+                    or (python_only and not path.endswith(b".py"))):
                 continue
             sha=oid.decode("ascii")
             if not SHA.fullmatch(sha):
@@ -177,14 +178,67 @@ def build(repo, commit, previous=None):
             "files":files,"removed":sorted(digest(p) for p in removed),
             "source_executed":False,"raw_source_included":False,"production_accepted":False}
 
+# Names and suffixes only, never permit these categories to authorize content reads.
+LANGUAGE_SUFFIXES = {
+    "PYTHON": {b".py", b".pyw", b".pyi"},
+    "JAVASCRIPT": {b".js", b".mjs", b".cjs", b".jsx"},
+    "TYPESCRIPT": {b".ts", b".tsx", b".cts", b".mts"},
+    "CPP": {b".cc", b".cpp", b".cxx", b".c++", b".hpp", b".hh", b".hxx"},
+    "SHELL": {b".sh", b".bash", b".zsh", b".fish", b".ksh"},
+    "CONFIG": {b".yml", b".yaml", b".toml", b".ini", b".cfg", b".conf", b".env", b".properties"},
+    "STRUCTURED_JSON": {b".json", b".jsonl", b".ndjson"},
+    "SQL": {b".sql"},
+    "JAVA": {b".java"},
+    "KOTLIN": {b".kt", b".kts"},
+    "MARKUP": {b".html", b".htm", b".md", b".mdx"},
+}
+SUFFIX_KIND = {ext: lang for lang, exts in LANGUAGE_SUFFIXES.items() for ext in exts}
+CONFIG_NAMES = {b".editorconfig", b".gitignore", b".gitattributes", b".dockerignore",
+                b".npmrc", b".prettierrc", b".eslintrc", b"makefile", b"gnumakefile",
+                b"package.json", b"tsconfig.json", b"jsconfig.json", b"dockerfile",
+                b"cmakelists.txt", b"requirements.txt"}
+
+
+def classify_path(path: bytes) -> str:
+    base = path.rsplit(b"/", 1)[-1].lower()
+    if (base in CONFIG_NAMES or base.startswith((b".env.", b"dockerfile.", b"tsconfig."))
+            or base.endswith(b".dockerfile")):
+        return "CONFIG"
+    stem, sep, ext = base.rpartition(b".")
+    if not sep or not stem:
+        return "UNKNOWN"
+    if ext == b"h":
+        return "AMBIGUOUS_HEADER"  # C and C++ cannot be distinguished by this suffix.
+    return SUFFIX_KIND.get(b"." + ext, "UNKNOWN")
+
+
+def classify_snapshot(repo, commit, previous=None):
+    g = GitSnapshot(repo)
+    current = g.tree(commit, python_only=False)
+    prior = g.tree(previous, python_only=False) if previous else {}
+    counts = {}
+    rows = []
+    for path, oid in sorted(current.items()):
+        kind = classify_path(path)
+        status = "ADDED" if path not in prior else "UNCHANGED" if oid == prior[path] else "MODIFIED"
+        counts[kind] = counts.get(kind, 0) + 1
+        rows.append({"path_id": digest(path), "category": kind, "change": status})
+    removed = [{"path_id": digest(p), "category": classify_path(p)}
+               for p in sorted(prior.keys() - current.keys())]
+    return {"schema": "omega.committed-file-classification.v1", "commit": commit, "previous": previous,
+            "method": "committed_path_suffix_only", "counts": counts, "files": rows, "removed": removed,
+            "file_contents_read": False, "source_executed": False, "production_accepted": False}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo",required=True)
     parser.add_argument("--commit",required=True)
     parser.add_argument("--previous")
+    parser.add_argument("--classify", action="store_true", help="classify tracked file names without reading blobs")
     args=parser.parse_args()
     try:
-        report=build(args.repo,args.commit,args.previous)
+        report=(classify_snapshot if args.classify else build)(args.repo,args.commit,args.previous)
         print(json.dumps(report,ensure_ascii=True,separators=(",",":")))
     except IndexDenied as exc:
         print(str(exc),file=sys.stderr)
