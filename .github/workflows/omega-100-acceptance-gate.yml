@@ -9,6 +9,7 @@ on:
       - 'tests/test_omega_local_execution_claim.py'
       - 'requirements.txt'
       - 'scripts/omega_review_matrix.py'
+      - 'evidence/omega-engineering-checkpoints.json'
       - 'tests/test_omega_review_matrix.py'
       - 'scripts/omega_gate2_restore_target.py'
       - 'tests/test_omega_gate2_restore_target.py'
@@ -23,6 +24,7 @@ on:
       - 'tests/test_omega_local_execution_claim.py'
       - 'requirements.txt'
       - 'scripts/omega_review_matrix.py'
+      - 'evidence/omega-engineering-checkpoints.json'
       - 'tests/test_omega_review_matrix.py'
       - 'scripts/omega_gate2_restore_target.py'
       - 'tests/test_omega_gate2_restore_target.py'
@@ -41,6 +43,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install pinned Ed25519 verification dependency
         run: python -m pip install -r requirements.txt
       - name: Python evidence-inventory tests (never authorizes production)
@@ -55,6 +58,10 @@ jobs:
         run: |
           python scripts/omega_acceptance_gate.py --manifest evidence/omega-100-acceptance.json > omega-100-verdict.json
           python -c 'import json; d=json.load(open("omega-100-verdict.json")); assert d["evaluated"] == 100; print("OMEGA_ACCEPTANCE_VERIFIED="+str(d["verified"])); print("OMEGA_PRODUCTION_ACCEPTED="+str(d["production_accepted"]))'
+      - name: Resolve recorded engineering checkpoints without production promotion
+        run: |
+          python scripts/omega_review_matrix.py --checkpoint-commit "$(git rev-parse HEAD)" > omega-engineering-review.json
+          python -c 'import json; d=json.load(open("omega-engineering-review.json")); assert d["engineering_checkpoint_count"] == 2; assert d["production_accepted_count"] == 0; assert all(r["production_status"] == "BLOCKED" for r in d["rows"])'
       - name: Print explicit inventory verdict (not release permission)
         run: echo 'This successful job validates the acceptance inventory only; it never authorizes deployment.'
 

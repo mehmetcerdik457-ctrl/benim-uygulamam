@@ -6,11 +6,70 @@ import json
 from pathlib import Path
 
 try:
+    from .omega_source_index import GitSnapshot, IndexDenied, SHA
     from .omega_acceptance_gate import _load_catalog, _bounded_json_file, EvidenceError, EXPECTED
 except ImportError:  # direct repository script invocation
+    from omega_source_index import GitSnapshot, IndexDenied, SHA
     from omega_acceptance_gate import _load_catalog, _bounded_json_file, EvidenceError, EXPECTED
 
-def build(root: Path, historical_csv: Path | None = None):
+CHECKPOINT_PATH = b"evidence/omega-engineering-checkpoints.json"
+CHECKPOINT_FIELDS = {"id","requirement_sha256","commit","ci_run_id","paths"}
+
+
+def checkpoint_rows(snapshot, commit, data):
+    catalog = _load_catalog()
+    rows = data.get("rows") if isinstance(data,dict) else None
+    if (not isinstance(rows,list) or len(rows)>100
+            or data.get("schema")!="omega.engineering-checkpoints.v1"):
+        raise EvidenceError("invalid engineering checkpoint registry")
+    try:
+        target = snapshot.tree(commit,python_only=False)
+        result = {}
+        for r in rows:
+            if not isinstance(r,dict) or set(r)!=CHECKPOINT_FIELDS:
+                raise EvidenceError("invalid engineering checkpoint fields")
+            k, origin, run, paths = (r[x] for x in ("id","commit","ci_run_id","paths"))
+            if (not isinstance(k,str) or k not in catalog or k in result
+                    or r["requirement_sha256"]!=catalog[k]["description_sha256"]
+                    or not isinstance(origin,str) or not SHA.fullmatch(origin)
+                    or type(run) is not int or not 0<run<10**16
+                    or not isinstance(paths,list) or not 1<=len(paths)<=32
+                    or any(not isinstance(p,str) or not 1<=len(p)<=256 for p in paths)
+                    or len(paths)!=len(set(paths))):
+                raise EvidenceError("invalid engineering checkpoint binding")
+            snapshot.read(["merge-base","--is-ancestor",origin,commit],0)
+            historical = snapshot.tree(origin,python_only=False)
+            names = [p.encode("utf-8") for p in paths]
+            if any(p not in historical for p in names):
+                raise EvidenceError("checkpoint path not a regular tracked file at source")
+            same = all(historical[p]==target.get(p) for p in names)
+            result[k] = {
+                "commit":origin,"paths":paths,"ci_run_id":run,
+                "ci_record":"RECORDED_NOT_REQUERIED",
+                "source_match":"SAME_TRACKED_BLOBS" if same else "HISTORICAL_ONLY_SOURCE_CHANGED",
+            }
+    except (IndexDenied,ValueError) as exc:
+        if isinstance(exc,EvidenceError):
+            raise
+        raise EvidenceError("checkpoint commit or content unavailable") from exc
+    return result
+
+
+def committed_checkpoints(root, commit):
+    try:
+        snapshot = GitSnapshot(root)
+        oid = snapshot.tree(commit,python_only=False).get(CHECKPOINT_PATH)
+        if not oid:
+            raise EvidenceError("engineering checkpoint registry not present at snapshot")
+        data = json.loads(snapshot.blob(oid,32768))
+    except (IndexDenied,ValueError) as exc:
+        if isinstance(exc,EvidenceError):
+            raise
+        raise EvidenceError("invalid committed checkpoint registry") from exc
+    return checkpoint_rows(snapshot,commit,data)
+
+
+def build(root: Path, historical_csv: Path | None = None, *, checkpoint_commit: str | None = None):
     catalog = _load_catalog()
     manifest = _bounded_json_file(root/"evidence/omega-100-acceptance.json")
     prior = _bounded_json_file(root/"evidence/omega-100-candidate-evidence-map-20261201.json")
@@ -32,6 +91,7 @@ def build(root: Path, historical_csv: Path | None = None):
     def exists(p):
         file = Path(p)
         return not file.is_absolute() and ".." not in file.parts and (root/file).is_file()
+    checkpoints = committed_checkpoints(root,checkpoint_commit) if checkpoint_commit else {}
     rows = []
     for m,h in zip(manifest["requirements"],prior["requirements"]):
         k = m["id"]
@@ -50,6 +110,7 @@ def build(root: Path, historical_csv: Path | None = None):
             "id": k, "phase": ref["phase"], "requirement_sha256": ref["description_sha256"],
             "historical_status": h["historical_0_1_5"],
             "prior_engineering_observations": h["candidate_evidence"],
+            "engineering_checkpoint": checkpoints.get(k),
             "historical_gap": historical["blocker_detail"] if historical else None,
             "current_tree_references_found": sorted(p for p in referenced if exists(p)),
             "test_paths_found_not_executed_by_this_inventory": sorted(p for p in referenced if p.startswith(("tests/","backend/tests/")) and exists(p)),
@@ -62,11 +123,13 @@ def build(root: Path, historical_csv: Path | None = None):
     return {"schema":"omega.pr164.review-matrix.v1","source_map_version":prior["candidate_commit"],
             "scope": {"original":list(EXPECTED), "extra_roadmap":"AI_MASTER_ROADMAP.md",
                       "connectors":"docs/OMEGA_LOCAL_CONNECTORS_TR.md"},
+            "checkpoint_snapshot":checkpoint_commit,"engineering_checkpoint_count":len(checkpoints),
             "historical_rows_imported":len(gaps), "production_accepted_count":0,"rows":rows}
 
 if __name__ == "__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root",type=Path,default=Path("."))
     parser.add_argument("--historical-csv",type=Path)
+    parser.add_argument("--checkpoint-commit",help="Exact Git snapshot with committed engineering registry; does not verify live CI")
     args=parser.parse_args()
-    print(json.dumps(build(args.root,args.historical_csv),ensure_ascii=False,indent=2))
+    print(json.dumps(build(args.root,args.historical_csv,checkpoint_commit=args.checkpoint_commit),ensure_ascii=False,indent=2))

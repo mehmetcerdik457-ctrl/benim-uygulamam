@@ -26,3 +26,46 @@ class ReviewMatrixTests(unittest.TestCase):
                 f.write_text(raw,encoding="utf-8")
                 with self.assertRaisesRegex(EvidenceError,"historical CSV"):
                     build(ROOT,f)
+
+
+class CheckpointTests(unittest.TestCase):
+    def test_exact_git_evidence_is_engineering_only(self):
+        from scripts.omega_review_matrix import checkpoint_rows
+        from scripts.omega_source_index import GitSnapshot
+        snap = GitSnapshot(ROOT)
+        head = "0dbdda643536b6c613a25b272e36a632553987ec"
+        row = dict(id="OMEGA-002", requirement_sha256=_load_catalog()["OMEGA-002"]["description_sha256"],
+                   commit=head, ci_run_id=48256504293, paths=["local-model/runtime-profile.mjs"])
+        result = checkpoint_rows(snap, head, {"schema": "omega.engineering-checkpoints.v1", "rows": [row]})
+        self.assertEqual(result["OMEGA-002"]["source_match"], "SAME_TRACKED_BLOBS")
+        self.assertNotIn("production_status", result["OMEGA-002"])
+        self.assertEqual(result["OMEGA-002"]["ci_record"], "RECORDED_NOT_REQUERIED")
+
+    def test_wrong_fingerprint_missing_path_nonancestor_and_duplicates_rejected(self):
+        from scripts.omega_review_matrix import checkpoint_rows
+        from scripts.omega_source_index import GitSnapshot
+        snap = GitSnapshot(ROOT)
+        head = "0dbdda643536b6c613a25b272e36a632553987ec"
+        row = dict(id="OMEGA-002", requirement_sha256=_load_catalog()["OMEGA-002"]["description_sha256"],
+                   commit=head, ci_run_id=48256504293, paths=["local-model/runtime-profile.mjs"])
+        for rows in ([dict(row, requirement_sha256="wrong")], [dict(row, paths=["missing.py"])],
+                     [dict(row, commit="0"*40)], [row,row], [dict(row, production_status="ACCEPTED")]):
+            with self.subTest(rows=rows), self.assertRaises(EvidenceError):
+                checkpoint_rows(snap, head, {"schema": "omega.engineering-checkpoints.v1", "rows": rows})
+
+    def test_changed_source_is_not_reported_as_matching(self):
+        from scripts.omega_review_matrix import checkpoint_rows
+        from scripts.omega_source_index import GitSnapshot
+        class ChangedSnapshot(GitSnapshot):
+            def tree(self, commit, **kwargs):
+                out = super().tree(commit, **kwargs)
+                if commit == "0dbdda643536b6c613a25b272e36a632553987ec":
+                    out[b"scripts/omega_source_index.py"] = "0"*40
+                return out
+        snap = ChangedSnapshot(ROOT)
+        row = dict(id="OMEGA-015", requirement_sha256=_load_catalog()["OMEGA-015"]["description_sha256"],
+                   commit="6c4e78ce81438b553fb174dc4cded76648f17b36",
+                   ci_run_id=48246520465, paths=["scripts/omega_source_index.py"])
+        result = checkpoint_rows(snap, "0dbdda643536b6c613a25b272e36a632553987ec",
+                                 {"schema": "omega.engineering-checkpoints.v1", "rows": [row]})
+        self.assertEqual(result["OMEGA-015"]["source_match"], "HISTORICAL_ONLY_SOURCE_CHANGED")

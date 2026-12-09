@@ -1,0 +1,19 @@
+{
+  "schema": "omega.engineering-checkpoints.v1",
+  "rows": [
+    {
+      "id": "OMEGA-002",
+      "requirement_sha256": "df4e45676b3c287cfe821508a78d84d875a42922e337301851f23260b1892c5c",
+      "commit": "0dbdda643536b6c613a25b272e36a632553987ec",
+      "ci_run_id": 48256504293,
+      "paths": ["local-model/runtime-profile.mjs", "local-model/host-inventory.test.mjs", ".github/workflows/omega-host-inventory.yml"]
+    },
+    {
+      "id": "OMEGA-015",
+      "requirement_sha256": "20a20fd5205d9aa1d7dec58790a4da2ff6c9b43cc960899563d1f1498c6721d6",
+      "commit": "6c4e78ce81438b553fb174dc4cded76648f17b36",
+      "ci_run_id": 48246520465,
+      "paths": ["scripts/omega_source_index.py", "tests/test_omega_source_index.py", ".github/workflows/omega-source-index.yml"]
+    }
+  ]
+}
