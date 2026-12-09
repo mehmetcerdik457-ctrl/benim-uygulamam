@@ -1,0 +1,27 @@
+name: Codex CLI installation smoke
+on:
+  push:
+    branches: [diagnostics/codex-cli-smoke-20261209]
+    paths: ['.github/workflows/codex-cli-smoke.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  cli:
+    if: github.ref == 'refs/heads/diagnostics/codex-cli-smoke-20261209'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Install and verify pinned official CLI without account credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CODEX_HOME="$RUNNER_TEMP/codex-home"
+          mkdir -p "$CODEX_HOME"
+          unset OPENAI_API_KEY CODEX_API_KEY
+          npm install --prefix "$RUNNER_TEMP/codex-cli" --no-audit --no-fund --fetch-retries=0 @openai/codex@0.175.0
+          cli="$RUNNER_TEMP/codex-cli/node_modules/.bin/codex"
+          "$cli" --version | tee "$RUNNER_TEMP/codex-version.txt"
+          grep -Eq '(^|[[:space:]])0\.175\.0($|[[:space:]])' "$RUNNER_TEMP/codex-version.txt"
+          "$cli" --help >/dev/null
+          "$cli" exec --help >/dev/null
+          echo 'CLI_BOOTSTRAP=PASS; AUTH_AND_MODEL_EXECUTION=NOT_TESTED' >> "$GITHUB_STEP_SUMMARY"
