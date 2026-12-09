@@ -1,6 +1,8 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import subprocess
 
 from scripts.omega_review_matrix import build, EvidenceError
 from scripts.omega_acceptance_gate import EXPECTED, _load_catalog
@@ -15,6 +17,15 @@ class ReviewMatrixTests(unittest.TestCase):
         self.assertEqual({r["production_status"] for r in out["rows"]}, {"BLOCKED"})
         self.assertEqual(out["production_accepted_count"],0)
         self.assertNotEqual(out["scope"]["extra_roadmap"], out["scope"]["connectors"])
+
+    def test_exact_commit_never_reads_review_inputs_from_worktree(self):
+        head = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
+        with patch("scripts.omega_review_matrix._bounded_json_file",
+                   side_effect=AssertionError("worktree JSON read")):
+            out = build(ROOT, checkpoint_commit=head)
+        self.assertEqual(out["inventory_inputs"], "COMMITTED_GIT")
+        self.assertEqual(out["checkpoint_snapshot"], head)
+        self.assertEqual(out["production_accepted_count"], 0)
 
     def test_historical_duplicate_or_wrong_fingerprint_denied(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -53,14 +64,16 @@ class CheckpointTests(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaises(EvidenceError):
                 checkpoint_rows(snap, head, {"schema": "omega.engineering-checkpoints.v1", "rows": rows})
 
-    def test_changed_source_is_not_reported_as_matching(self):
+    def test_same_blob_with_different_file_mode_is_not_matching(self):
         from scripts.omega_review_matrix import checkpoint_rows
         from scripts.omega_source_index import GitSnapshot
         class ChangedSnapshot(GitSnapshot):
             def tree(self, commit, **kwargs):
                 out = super().tree(commit, **kwargs)
                 if commit == "0dbdda643536b6c613a25b272e36a632553987ec":
-                    out[b"scripts/omega_source_index.py"] = "0"*40
+                    historical = super().tree("6c4e78ce81438b553fb174dc4cded76648f17b36", **kwargs)
+                    oid, mode = historical[b"scripts/omega_source_index.py"]
+                    out[b"scripts/omega_source_index.py"] = (oid, "100644" if mode == "100755" else "100755")
                 return out
         snap = ChangedSnapshot(ROOT)
         row = dict(id="OMEGA-015", requirement_sha256=_load_catalog()["OMEGA-015"]["description_sha256"],

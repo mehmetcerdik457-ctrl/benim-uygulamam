@@ -14,6 +14,7 @@ on:
       - 'scripts/omega_gate2_restore_target.py'
       - 'tests/test_omega_gate2_restore_target.py'
       - 'evidence/omega-100-acceptance.json'
+      - 'evidence/omega-100-candidate-evidence-map-20261201.json'
       - 'evidence/omega-100-spec-fingerprints.json'
       - '.github/workflows/omega-100-acceptance-gate.yml'
   pull_request:
@@ -29,6 +30,7 @@ on:
       - 'scripts/omega_gate2_restore_target.py'
       - 'tests/test_omega_gate2_restore_target.py'
       - 'evidence/omega-100-acceptance.json'
+      - 'evidence/omega-100-candidate-evidence-map-20261201.json'
       - 'evidence/omega-100-spec-fingerprints.json'
       - '.github/workflows/omega-100-acceptance-gate.yml'
   workflow_dispatch:
@@ -61,7 +63,7 @@ jobs:
       - name: Resolve recorded engineering checkpoints without production promotion
         run: |
           python scripts/omega_review_matrix.py --checkpoint-commit "$(git rev-parse HEAD)" > omega-engineering-review.json
-          python -c 'import json; d=json.load(open("omega-engineering-review.json")); assert d["engineering_checkpoint_count"] == 3; assert d["production_accepted_count"] == 0; assert all(r["production_status"] == "BLOCKED" for r in d["rows"])'
+          python -c 'import json; d=json.load(open("omega-engineering-review.json")); assert d["engineering_checkpoint_count"] == 4; assert d["inventory_inputs"] == "COMMITTED_GIT"; assert d["production_accepted_count"] == 0; assert all(r["production_status"] == "BLOCKED" for r in d["rows"])'
       - name: Print explicit inventory verdict (not release permission)
         run: echo 'This successful job validates the acceptance inventory only; it never authorizes deployment.'
 

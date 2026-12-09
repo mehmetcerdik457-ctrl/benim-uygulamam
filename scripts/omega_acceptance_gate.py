@@ -89,7 +89,10 @@ def _bounded_json_file(path: Path, max_bytes: int = 1024 * 1024) -> object:
 
 def _load_catalog() -> dict[str, dict]:
     """Load only hashes; hardcoded canonical digest pins the reviewed master."""
-    value = _bounded_json_file(CATALOG_PATH)
+    return _validate_catalog(_bounded_json_file(CATALOG_PATH))
+
+
+def _validate_catalog(value: object) -> dict[str, dict]:
     if not isinstance(value, dict) or value.get("schema") != "omega.requirement.fingerprints.v1":
         raise EvidenceError("invalid requirement fingerprint catalog")
     rows = value.get("requirements")

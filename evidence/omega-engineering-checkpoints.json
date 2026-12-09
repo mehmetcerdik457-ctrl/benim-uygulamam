@@ -32,6 +32,17 @@
         "scripts/omega_source_index.py",
         "tests/test_omega_snapshot_checksums.py"
       ]
+    },
+    {
+      "id": "OMEGA-020",
+      "requirement_sha256": "d3dec78495bfc79c983b5b050eb5d64d2b8d51ccfa89cf512302dcaf57a821d6",
+      "commit": "99dcd1c702067e745e19ea9b8c03c94b729ab384",
+      "ci_run_id": 48351084015,
+      "paths": [
+        "backend/metadata.py",
+        "scripts/omega_git_provenance.py",
+        "tests/test_omega_git_provenance.py"
+      ]
     }
   ]
 }
