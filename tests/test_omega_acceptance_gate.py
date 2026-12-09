@@ -232,3 +232,61 @@ class ProofGateTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class ScopedReviewTests(unittest.TestCase):
+    def setUp(self):
+        import hashlib
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root = Path(t.name)
+        self.manifest = manifest()
+        (self.root/"log.txt").write_bytes(b"local fixture only")
+        self.keys = [Ed25519PrivateKey.generate() for _ in range(2)]
+        self.pem = [self.root/"auditor.pem", self.root/"owner.pem"]
+        for path, key in zip(self.pem,self.keys):
+            path.write_bytes(key.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
+        self.expected = dict(source_commit="46037de9d9889dd62a32120cbe0315cc58a5eaf8", run_id="fixture-run-12",
+                             test_log_sha256=_hash_file(self.root/"log.txt"), device="fixture", reviewer="fixture-reviewer")
+        self.scope = dict(schema="omega.acceptance.review-scope.v1",
+                         requirements={"OMEGA-029":self.expected.copy()},
+                         auditor_key_sha256=hashlib.sha256(self.keys[0].public_key().public_bytes_raw()).hexdigest(),
+                         owner_key_sha256=hashlib.sha256(self.keys[1].public_key().public_bytes_raw()).hexdigest())
+
+    def run_proof(self, field=None,value=None, keys=None):
+        row = self.manifest["requirements"][28]
+        proof = self.expected | dict(requirement_sha256=_load_catalog()[row["id"]]["description_sha256"],
+                                     test_log_path="log.txt",owner_accepted=True)
+        if field:
+            proof[field]=value
+        msg = json.dumps({"requirement_id":row["id"],"proof":proof},sort_keys=True,separators=(",",":")).encode()
+        proof["signature"],proof["owner_signature"]=[base64.b64encode(k.sign(msg)).decode() for k in (keys or self.keys)]
+        row.update(status="VERIFIED",proof=proof)
+        return evaluate(self.manifest,self.root,*self.pem,review_scope=self.scope)
+
+    def test_scope_complements_existing_signature_contract(self):
+        result = self.run_proof()
+        self.assertEqual(result["review_mode"],"SCOPED_OFFLINE")
+        self.assertEqual(result["verified"],1)
+        self.assertFalse(result["production_accepted"])
+
+    def test_valid_signatures_wrong_run_or_candidate_or_device_rejected(self):
+        for field,value in (("run_id","wrong-run"),("source_commit","a"*40),("device","wrong-device"),("reviewer","other")):
+            with self.subTest(field=field):
+                self.assertIn("pinned test scope",self.run_proof(field,value)["findings"][28]["reason"])
+
+    def test_swapped_key_pins_rejected(self):
+        self.scope["auditor_key_sha256"],self.scope["owner_key_sha256"]=self.scope["owner_key_sha256"],self.scope["auditor_key_sha256"]
+        self.assertIn("trust roots do not match",self.run_proof()["findings"][28]["reason"])
+
+    def test_scope_digest_must_be_independently_pinned(self):
+        import hashlib
+        from scripts.omega_acceptance_gate import load_review_scope
+        raw=json.dumps(self.scope).encode()
+        path=self.root/"scope.json"
+        path.write_bytes(raw)
+        self.assertEqual(load_review_scope(path,hashlib.sha256(raw).hexdigest()),self.scope)
+        with self.assertRaisesRegex(EvidenceError,"scope SHA256 mismatch"):
+            load_review_scope(path,"0"*64)

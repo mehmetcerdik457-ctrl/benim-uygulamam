@@ -161,7 +161,63 @@ def _hash_file(path: Path, limit_bytes: int = 25 * 1024 * 1024) -> str:
     return h.hexdigest()
 
 
-def _verified(row: dict, root: Path, trusted_key_path: Path | None, owner_key_path: Path | None, expected_digest: str) -> str | None:
+def _trusted_key(path: Path):
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    error = "invalid trust-root file"
+    with _opened_regular(path, 4096, error) as stream:
+        key = load_pem_public_key(b"".join(_bounded_bytes(stream, 4096, error)))
+    if not isinstance(key, Ed25519PublicKey):
+        raise EvidenceError(error)
+    return key
+
+
+SCOPE_FIELDS = {"source_commit", "run_id", "test_log_sha256", "device", "reviewer"}
+
+
+def load_review_scope(path: Path, expected_sha256: str) -> dict:
+    """Load a separately approved input, pinned outside the receipt manifest."""
+    if not isinstance(expected_sha256, str) or not SHA256.fullmatch(expected_sha256):
+        raise EvidenceError("review scope requires a pinned SHA256")
+    error = "invalid review scope file"
+    with _opened_regular(path, 1024 * 1024, error) as stream:
+        raw = b"".join(_bounded_bytes(stream, 1024 * 1024, error))
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise EvidenceError("review scope SHA256 mismatch")
+    try:
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object_pairs,
+                           parse_constant=_reject_nonfinite)
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise EvidenceError(error) from exc
+    return _validate_scope(value)
+
+
+def _validate_scope(value: object) -> dict:
+    if (not isinstance(value, dict) or set(value) != {"schema", "owner_key_sha256", "auditor_key_sha256", "requirements"}
+        or value["schema"] != "omega.acceptance.review-scope.v1"):
+        raise EvidenceError("invalid review scope schema")
+    for name in ("owner_key_sha256", "auditor_key_sha256"):
+        if not isinstance(value[name], str) or not SHA256.fullmatch(value[name]):
+            raise EvidenceError("invalid trust-root fingerprint")
+    if value["owner_key_sha256"] == value["auditor_key_sha256"]:
+        raise EvidenceError("review scope must pin independent trust roots")
+    rows = value["requirements"]
+    if not isinstance(rows, dict) or not rows or not rows.keys() <= set(EXPECTED):
+        raise EvidenceError("invalid review scope requirements")
+    for proof in rows.values():
+        if not isinstance(proof, dict) or set(proof) != SCOPE_FIELDS:
+            raise EvidenceError("invalid review scope row")
+        for k, pattern in (("source_commit", COMMIT), ("test_log_sha256", SHA256)):
+            if not isinstance(proof[k], str) or not pattern.fullmatch(proof[k]):
+                raise EvidenceError("invalid scope source or log digest")
+        for k, limit in (("run_id", 160), ("device", 120), ("reviewer", 120)):
+            if not isinstance(proof[k], str) or not proof[k].strip() or len(proof[k]) > limit:
+                raise EvidenceError("invalid scope test identity")
+    return value
+
+
+def _verified(row: dict, root: Path, trusted_key_path: Path | None, owner_key_path: Path | None,
+              expected_digest: str, review_scope: dict | None = None) -> str | None:
     proof = row.get("proof")
     if not isinstance(proof, dict):
         return "missing proof object"
@@ -184,6 +240,10 @@ def _verified(row: dict, root: Path, trusted_key_path: Path | None, owner_key_pa
         return "missing test device/platform"
     if proof["owner_accepted"] is not True:
         return "no owner acceptance"
+    if review_scope is not None:
+        expected = review_scope["requirements"].get(row["id"])
+        if expected is None or any(proof[k] != expected[k] for k in SCOPE_FIELDS):
+            return "receipt does not match separately pinned test scope"
     try:
         actual = _hash_file(_local_file(root, proof["test_log_path"]))
         if actual != proof["test_log_sha256"]:
@@ -193,17 +253,17 @@ def _verified(row: dict, root: Path, trusted_key_path: Path | None, owner_key_pa
     if trusted_key_path is None or owner_key_path is None:
         return "independent auditor and owner public keys not configured"
     try:
-        from cryptography.hazmat.primitives.serialization import load_pem_public_key
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         payload = {k: proof[k] for k in sorted(keys - {"signature", "owner_signature"})}
         message = json.dumps({"requirement_id": row["id"], "proof": payload}, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        raw_key = trusted_key_path.read_bytes()
-        key = load_pem_public_key(raw_key)
-        if not isinstance(key, Ed25519PublicKey):
-            return "unsupported attestor key algorithm"
-        owner_key = load_pem_public_key(owner_key_path.read_bytes())
-        if not isinstance(owner_key, Ed25519PublicKey) or owner_key.public_bytes_raw() == key.public_bytes_raw():
+        key = _trusted_key(trusted_key_path)
+        owner_key = _trusted_key(owner_key_path)
+        if owner_key.public_bytes_raw() == key.public_bytes_raw():
             return "owner and auditor keys must be independent Ed25519 identities"
+        if review_scope is not None and (
+            hashlib.sha256(key.public_bytes_raw()).hexdigest() != review_scope["auditor_key_sha256"]
+            or hashlib.sha256(owner_key.public_bytes_raw()).hexdigest() != review_scope["owner_key_sha256"]
+        ):
+            return "trust roots do not match separately pinned review scope"
         signature = base64.b64decode(proof["signature"], validate=True)
         owner_signature = base64.b64decode(proof["owner_signature"], validate=True)
         key.verify(signature, message)
@@ -213,7 +273,9 @@ def _verified(row: dict, root: Path, trusted_key_path: Path | None, owner_key_pa
     return None
 
 
-def evaluate(manifest: object, root: Path, trusted_key_path: Path | None = None, owner_key_path: Path | None = None) -> dict:
+def evaluate(manifest: object, root: Path, trusted_key_path: Path | None = None, owner_key_path: Path | None = None, *, review_scope: dict | None = None) -> dict:
+    if review_scope is not None:
+        review_scope = _validate_scope(review_scope)
     if not isinstance(manifest, dict) or manifest.get("schema") != "omega.acceptance.v1":
         raise EvidenceError("invalid acceptance schema")
     rows = manifest.get("requirements")
@@ -228,7 +290,7 @@ def evaluate(manifest: object, root: Path, trusted_key_path: Path | None = None,
         if row.get("status") not in {"BLOCKED", "VERIFIED"}:
             raise EvidenceError(f"{row['id']}: invalid status")
         if row["status"] == "VERIFIED":
-            reason = _verified(row, root, trusted_key_path, owner_key_path, catalog[row["id"]]["description_sha256"])
+            reason = _verified(row, root, trusted_key_path, owner_key_path, catalog[row["id"]]["description_sha256"], review_scope)
         else:
             reason = row.get("reason")
             if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
@@ -241,6 +303,7 @@ def evaluate(manifest: object, root: Path, trusted_key_path: Path | None = None,
         findings.append({"id": row["id"], "verdict": verdict, "reason": reason})
     return {"schema": "omega.acceptance.verdict.v1", "evaluated": 100,
             "verified": accepted, "blocked": 100 - accepted,
+            "review_mode": "SCOPED_OFFLINE" if review_scope is not None else "LEGACY_OFFLINE",
             "requirements_verified": accepted == 100,
             # No signed build/deploy/smoke/rollback receipt verifier exists in this
             # repository. Signed per-requirement test logs do not prove deployment.
@@ -256,12 +319,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--master-csv", type=Path, help="authorized, local original 100-step CSV; text is not published")
     parser.add_argument("--trusted-pubkey", type=Path, help="independent auditor Ed25519 PEM, not bundled")
     parser.add_argument("--owner-pubkey", type=Path, help="owner Ed25519 PEM, not bundled")
+    parser.add_argument("--review-scope", type=Path, help="operator-approved JSON pins for keys and per-row evidence")
+    parser.add_argument("--review-scope-sha256", help="scope digest obtained independently of receipt")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--enforce", action="store_true", help="production admission: deny until signed deployment/rollback attestation is implemented")
     modes.add_argument("--enforce-requirements", action="store_true", help="exit nonzero unless all 100 requirement proofs verify (never grants production)")
     args = parser.parse_args(argv)
     try:
-        result = evaluate(_bounded_json_file(args.manifest), args.evidence_root, args.trusted_pubkey, args.owner_pubkey)
+        if (args.review_scope is None) != (args.review_scope_sha256 is None):
+            raise EvidenceError("both review scope path and pinned SHA256 are required")
+        scope = load_review_scope(args.review_scope, args.review_scope_sha256) if args.review_scope is not None else None
+        result = evaluate(_bounded_json_file(args.manifest), args.evidence_root, args.trusted_pubkey,
+                          args.owner_pubkey, review_scope=scope)
         if args.master_csv is not None:
             _verify_master_csv(args.master_csv, _load_catalog())
         result["master_source_verified"] = args.master_csv is not None
