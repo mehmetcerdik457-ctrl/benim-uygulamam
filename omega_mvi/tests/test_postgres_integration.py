@@ -1,5 +1,6 @@
 """Actual PostgreSQL integration: MUST fail (not skip) without disposable DB."""
 import os
+from unittest.mock import MagicMock
 from uuid import uuid4
 import pytest
 import psycopg
@@ -31,6 +32,37 @@ def test_migration_roundtrip_and_idempotence(connection):
     assert apply(connection,"down",database_url=url,sentinel=sentinel) is True
     assert apply(connection,"down",database_url=url,sentinel=sentinel) is False
     assert apply(connection,"up",database_url=url,sentinel=sentinel) is True
+
+@pytest.mark.parametrize("versions", [(2,), (1, 2, 3), (0, 1, 2), (1, 3)])
+@pytest.mark.parametrize("direction", ["up", "down"])
+def test_invalid_history_stops_before_migration_sql(monkeypatch, versions, direction):
+    monkeypatch.setattr("db.migrate.assert_disposable_target", lambda *_: None)
+    conn = MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchall.return_value = [(n,) for n in versions]
+    with pytest.raises(ValueError, match="invalid migration history"):
+        apply(conn, direction)
+    assert [call.args[0] for call in cur.execute.call_args_list] == [
+        "SELECT pg_advisory_xact_lock(91833711)",
+        "CREATE TABLE IF NOT EXISTS omega_schema_version(version INTEGER PRIMARY KEY)",
+        "SELECT version FROM omega_schema_version ORDER BY version ASC",
+    ]
+
+
+@pytest.mark.parametrize("direction", ["up", "down"])
+def test_disposable_pg_rejects_inconsistent_history_without_changing_schema(connection, direction):
+    url = os.environ["OMEGA_DATABASE_URL"]
+    sentinel = os.environ["OMEGA_TEST_DB_SENTINEL"]
+    task = store.create(connection, "fixture-owner", uuid4())
+    connection.execute("DELETE FROM omega_schema_version WHERE version=1")
+    try:
+        with pytest.raises(ValueError, match="invalid migration history"):
+            apply(connection, direction, database_url=url, sentinel=sentinel)
+        assert connection.execute("SELECT version FROM omega_schema_version").fetchall() == [(2,)]
+        assert store.get(connection, task)["state"] == "CREATED"
+    finally:
+        connection.execute("INSERT INTO omega_schema_version VALUES (1)")
+
 
 def test_persistent_create_read_and_transitions(connection):
     tid=store.create(connection,"fixture-owner",uuid4(),{"label":"mock"})
