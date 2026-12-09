@@ -6,6 +6,7 @@ on:
     paths:
       - 'scripts/omega_source_index.py'
       - 'tests/test_omega_source_index.py'
+      - 'tests/test_omega_snapshot_checksums.py'
       - '.github/workflows/omega-source-index.yml'
   pull_request:
   workflow_dispatch:
@@ -19,15 +20,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 2
       - run: python -m pip install pytest==8.4.2
       - name: Source index contract
         run: |
           mkdir -p index_evidence
-          python -m pytest -q tests/test_omega_source_index.py --junitxml=index_evidence/junit.xml
+          python -m pytest -q tests/test_omega_source_index.py tests/test_omega_snapshot_checksums.py --junitxml=index_evidence/junit.xml
           git rev-parse HEAD > index_evidence/source_commit.txt
           python scripts/omega_source_index.py --repo . --commit "$(cat index_evidence/source_commit.txt)" --classify > index_evidence/classification.json
+          python scripts/omega_source_index.py --repo . --commit "$(git rev-parse HEAD)" --previous "$(git rev-parse HEAD^)" --checksums --include-path scripts/omega_source_index.py --include-path docs/OMEGA_SCOPED_CHECKSUMS_TR.md --hash-content > index_evidence/checksums.json
           cd index_evidence
-          sha256sum junit.xml source_commit.txt classification.json > SHA256SUMS.txt
+          sha256sum junit.xml source_commit.txt classification.json checksums.json > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

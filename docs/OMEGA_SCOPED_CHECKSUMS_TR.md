@@ -1,0 +1,25 @@
+# OMEGA-019: Kapsamı sınırlı Git checksum dizini
+
+Bu komut yalnızca yerel, güvenilen bir Git kopyasında ve açıkça belirtilen normal
+Git dosyalarında çalışır. Dal adı değil, tam commit SHA kullanır. Varsayılan mod
+dosyanın içeriğini okumaz; yol özeti, Git blob kimliği, Git modu ve bayt boyutundan
+kanonik SHA-256 üretir. Git'in tuttuğu mod, tarih veya fiziksel dosya izinleri değildir.
+
+```sh
+python scripts/omega_source_index.py --checksums --repo . \
+  --commit "$(git rev-parse HEAD)" --previous "$(git rev-parse HEAD^)" \
+  --include-path README.md --include-path scope.yaml
+```
+
+Yalnızca içeriği açıkça izinli dosyalar için `--hash-content` ekleyin. Bu mod
+çalışma dizinini değil, güncel commit'teki blob baytlarını okur; içeriği çıktıya
+yazmaz. Eski sürüm yalnızca metaveri karşılaştırması için kullanılır. Şema, commit
+kimlikleri, değişiklik durumu ve `index_sha256` çıktıyı tekrar üretilebilir kılar.
+`index_sha256`, kendi alanı hariç rapor nesnesinin Python JSON sıralı anahtarlar,
+ASCII kaçışı ve boşluksuz ayraçlarla kodlanmış SHA-256 değeridir.
+
+Sembolik linkler ve alt modüller izlenmez; eksik kapsam veya sınır aşımı kısmi
+başarı üretmez. Dosya başına 256 KiB, toplam 4 MiB içerik sınırı ve 15 saniyelik
+Git okuma bütçesi vardır. Hash'ler anonimleştirme veya imza değildir: düşük
+entropili gizli içerikleri hash'lemek ya da bu dizini herkese açık paylaşmak
+uygun değildir. Bu yerel kanıt üretim kabulü veya Drive/disk kapsamı değildir.

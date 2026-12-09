@@ -66,7 +66,7 @@ class GitSnapshot:
                     p.kill()
                     p.wait()
         return bytes(buf)
-    def tree(self, commit, *, python_only=True):
+    def tree(self, commit, *, python_only=True, include_mode=False):
         if not SHA.fullmatch(commit):
             raise IndexDenied("INVALID_COMMIT")
         if self.read(["cat-file","-t",commit],32).strip()!=b"commit":
@@ -85,7 +85,7 @@ class GitSnapshot:
             sha=oid.decode("ascii")
             if not SHA.fullmatch(sha):
                 raise IndexDenied("INVALID_OBJECT")
-            result[path]=sha
+            result[path]=(sha, mode.decode("ascii")) if include_mode else sha
             if len(result)>MAX_FILES:
                 raise IndexDenied("INDEX_LIMIT")
         return result
@@ -230,15 +230,76 @@ def classify_snapshot(repo, commit, previous=None):
             "file_contents_read": False, "source_executed": False, "production_accepted": False}
 
 
+def checksum_snapshot(repo, commit, previous, paths, *, hash_content=False):
+    """Hash only explicitly scoped regular Git files, never worktree paths."""
+    if not 0 < len(paths) <= 128 or len(set(paths)) != len(paths):
+        raise IndexDenied("CHECKSUM_SCOPE_REQUIRED")
+    names = [os.fsencode(name) for name in paths]
+    if any(len(name) > 1024 or re.search(rb"[\x00-\x1f\x7f*?\[\]\\]", name)
+           or any(part in (b"", b".", b"..") for part in name.split(b"/")) for name in names):
+        raise IndexDenied("CHECKSUM_SCOPE_INVALID")
+
+    g = GitSnapshot(repo)
+    current = g.tree(commit, python_only=False, include_mode=True)
+    prior = g.tree(previous, python_only=False, include_mode=True) if previous else {}
+    if any(name not in current and name not in prior for name in names):
+        raise IndexDenied("CHECKSUM_PATH_UNAVAILABLE")
+
+    def stable_hash(record):
+        return digest(json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(",", ":")))
+
+    def metadata(name, entry):
+        if entry is None:
+            return None
+        oid, mode = entry
+        size = int(g.read(["cat-file", "-s", oid], 32))
+        if size < 0:
+            raise IndexDenied("GIT_OBJECT_UNAVAILABLE")
+        return {"path_id": digest(name), "git_blob_id": oid, "git_mode": mode, "size_bytes": size}
+
+    rows = []
+    remaining = MAX_TOTAL_BYTES
+    for name in sorted(names):
+        now, old = current.get(name), prior.get(name)
+        current_meta = metadata(name, now)
+        previous_meta = metadata(name, old)
+        checksum = None
+        if hash_content and now is not None:
+            data = g.blob(now[0], remaining)
+            remaining -= len(data)
+            checksum = digest(data)
+        change = ("REMOVED" if now is None else "ADDED" if old is None
+                  else "UNCHANGED" if now == old else "MODIFIED")
+        rows.append({"path_id": digest(name), "change": change,
+                     "size_bytes": current_meta["size_bytes"] if current_meta else None,
+                     "metadata_sha256": stable_hash(current_meta) if current_meta else None,
+                     "previous_metadata_sha256": stable_hash(previous_meta) if previous_meta else None,
+                     "content_sha256": checksum})
+    report = {"schema": "omega.scoped-git-checksums.v1", "commit": commit, "previous": previous,
+              "files": rows, "file_contents_read": any(r["content_sha256"] for r in rows),
+              "source_executed": False, "production_accepted": False}
+    return {**report, "index_sha256": stable_hash(report)}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo",required=True)
     parser.add_argument("--commit",required=True)
     parser.add_argument("--previous")
-    parser.add_argument("--classify", action="store_true", help="classify tracked file names without reading blobs")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--classify", action="store_true", help="classify tracked file names without reading blobs")
+    modes.add_argument("--checksums", action="store_true", help="index explicitly scoped Git files")
+    parser.add_argument("--include-path", action="append", default=[], help="exact regular Git file path")
+    parser.add_argument("--hash-content", action="store_true", help="opt in to reading scoped Git blobs")
     args=parser.parse_args()
+    if not args.checksums and (args.include_path or args.hash_content):
+        parser.error("--include-path and --hash-content require --checksums")
     try:
-        report=(classify_snapshot if args.classify else build)(args.repo,args.commit,args.previous)
+        if args.checksums:
+            report = checksum_snapshot(args.repo, args.commit, args.previous, args.include_path,
+                                       hash_content=args.hash_content)
+        else:
+            report=(classify_snapshot if args.classify else build)(args.repo,args.commit,args.previous)
         print(json.dumps(report,ensure_ascii=True,separators=(",",":")))
     except IndexDenied as exc:
         print(str(exc),file=sys.stderr)
