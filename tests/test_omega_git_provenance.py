@@ -66,6 +66,34 @@ class GitProvenanceTests(unittest.TestCase):
         self.assertIsNone(self.read(source, clearance="internal"))
         self.assertIsNone(self.read(source, as_of="2026-12-10T08:00:00Z"))
 
+    def test_version_evidence_survives_close_and_reopen(self):
+        db_path = self.repo / "restart.sqlite"
+        self.db = sqlite3.connect(db_path)
+        clock = lambda: datetime(2026, 12, 9, 8, tzinfo=timezone.utc)
+        self.store = MetadataStore(self.db, clock=clock)
+        source, = self.ingest()["source_ids"]
+        self.db.close()
+        self.db = sqlite3.connect(db_path)
+        self.addCleanup(self.db.close)
+        self.store = MetadataStore(self.db, clock=clock)
+        row = self.read(source)
+        self.assertEqual(row["git_version"]["commit"], self.commit)
+        self.assertEqual(row["git_version"]["repo_id"], REPO_ID)
+        self.assertEqual(row["git_version"]["path_sha256"], hashlib.sha256(b"private-path.txt").hexdigest())
+        self.assertRegex(row["git_version"]["metadata_sha256"], r"^[0-9a-f]{64}$")
+        self.assertNotIn("private-path.txt", str(row))
+        self.assertIsNone(self.read(source, owner_id=OTHER))
+        self.assertIsNone(self.read(source, as_of="2026-12-10T08:00:00Z"))
+
+    def test_repeated_scope_does_not_replace_bound_version(self):
+        source, = self.ingest()["source_ids"]
+        self.assertEqual(self.read(source)["git_version"], self.read(self.ingest()["source_ids"][0])["git_version"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM provenance_git_versions").fetchone(), (1,))
+        self.db.execute("UPDATE provenance_git_versions SET metadata_sha256=?", ("f" * 64,))
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError, "conflicting Git version"):
+            self.ingest()
+
     def test_metadata_mode_and_new_commit(self):
         first = self.ingest()["source_ids"][0]
         self.assertNotIn("checksum_sha256", self.read(first))

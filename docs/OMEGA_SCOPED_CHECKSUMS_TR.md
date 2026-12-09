@@ -38,3 +38,11 @@ Bir dosya reddedilirse bütün toplu yazma geri alınır. İçerik özeti yalnı
 kontrolleri geçilirse okunabilir. Kayıt zamanı güvenilen saatten gelir. Süresi
 dolan kayıtların görünmemesi fiziksel silme, üretim kabulü veya dış erişim
 kanıtı değildir.
+
+SQLite artık kaynak kimliğiyle birlikte opak depo kimliğini, tam commit SHA'sını,
+yolun SHA-256 özetini ve dosya metaverisinin SHA-256 özetini saklar. Bunlar
+veritabanı yeniden açıldıktan sonra da aynı sahip ve saklama kontrolleriyle
+okunur; ham dosya yolu kaydedilmez. Eski kaynak kayıtları kendiliğinden
+değiştirilmez. Bir Git kaydı tekrar alınırsa aynı sürüm bağı korunur; çelişki
+toplu işlemi geri alır. Özetler veritabanına doğrudan yazabilen bir tarafa karşı
+imzalı veya bağımsız kabul kanıtı değildir.

@@ -37,6 +37,13 @@ class MetadataStore:
                 source_id TEXT PRIMARY KEY REFERENCES provenance(source_id),
                 checksum TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS provenance_git_versions (
+                source_id TEXT PRIMARY KEY REFERENCES provenance(source_id) ON DELETE CASCADE,
+                repo_id TEXT NOT NULL,
+                commit_sha TEXT NOT NULL,
+                path_sha256 TEXT NOT NULL,
+                metadata_sha256 TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS findings (
                 source_id TEXT NOT NULL REFERENCES provenance(source_id),
                 provider TEXT NOT NULL, risk TEXT NOT NULL, state TEXT NOT NULL,
@@ -110,10 +117,13 @@ class MetadataStore:
             raise ValueError('invalid read time') from None
         rows = self.db.execute('''
             SELECT p.source_id, p.source_type, p.owner_id, p.access_level,
-                   p.verified_at, p.retention_days, c.checksum, f.provider, f.risk, f.state
+                   p.verified_at, p.retention_days, c.checksum,
+                   f.provider, f.risk, f.state,
+                   g.repo_id, g.commit_sha, g.path_sha256, g.metadata_sha256
             FROM provenance p
             LEFT JOIN provenance_checksums c ON c.source_id=p.source_id
             LEFT JOIN findings f ON f.source_id=p.source_id
+            LEFT JOIN provenance_git_versions g ON g.source_id=p.source_id
             WHERE p.source_id=? AND p.owner_id=?
             ORDER BY f.provider, f.risk
         ''', (source_id, owner_id)).fetchall()
@@ -128,8 +138,12 @@ class MetadataStore:
             return None
         result = dict(zip(('source_id', 'source_type', 'owner_id', 'access_level',
                          'verified_at', 'retention_days'), row[:6]),
-                    findings=[dict(zip(('provider', 'risk', 'state'), r[7:]))
+                    findings=[dict(zip(('provider', 'risk', 'state'), r[7:10]))
                               for r in rows if r[7] is not None])
         if row[6] is not None:
             result['checksum_sha256'] = row[6]
+        if row[10] is not None:
+            result['git_version'] = dict(zip(
+                ('repo_id', 'commit', 'path_sha256', 'metadata_sha256'), row[10:14]
+            ))
         return result
