@@ -22,6 +22,7 @@ from contextlib import contextmanager
 EXPECTED = tuple(f"OMEGA-{n:03d}" for n in range(1, 101))
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
+TREE = re.compile(r"[0-9a-f]{40}\Z")
 CATALOG_SHA256 = "d5a3a415efbfbf12eefd862f30d59ca33755add2f1a2859c76fc03b3c49824fc"
 CATALOG_PATH = Path(__file__).resolve().parents[1] / "evidence" / "omega-100-spec-fingerprints.json"
 
@@ -161,11 +162,14 @@ def _hash_file(path: Path, limit_bytes: int = 25 * 1024 * 1024) -> str:
     return h.hexdigest()
 
 
-def _verified(row: dict, root: Path, trusted_key_path: Path | None, owner_key_path: Path | None, expected_digest: str) -> str | None:
+def _verified(row: dict, root: Path, trusted_key_path: Path | None, owner_key_path: Path | None,
+              expected_digest: str, expected_source_commit: str | None,
+              expected_source_tree: str | None, execution_key_path: Path | None,
+              expected_scope: str | None) -> str | None:
     proof = row.get("proof")
     if not isinstance(proof, dict):
         return "missing proof object"
-    keys = {"requirement_sha256", "source_commit", "test_log_path", "test_log_sha256", "run_id", "reviewer", "device", "owner_accepted", "signature", "owner_signature"}
+    keys = {"scope", "requirement_sha256", "source_commit", "source_tree", "test_log_path", "test_log_sha256", "run_id", "reviewer", "device", "owner_accepted", "signature", "owner_signature", "execution_signature"}
     if keys - proof.keys():
         return "incomplete evidence receipt"
     if proof.keys() - keys:
@@ -174,6 +178,20 @@ def _verified(row: dict, root: Path, trusted_key_path: Path | None, owner_key_pa
         return "signed evidence describes wrong requirement text"
     if not isinstance(proof["source_commit"], str) or not COMMIT.fullmatch(proof["source_commit"]):
         return "invalid source commit SHA"
+    if not isinstance(proof["source_tree"], str) or not TREE.fullmatch(proof["source_tree"]):
+        return "invalid source tree SHA"
+    if expected_source_commit is None or expected_source_tree is None:
+        return "trusted source commit and tree pins are required"
+    if proof["source_commit"] != expected_source_commit:
+        return "source commit does not match trusted pin"
+    if proof["source_tree"] != expected_source_tree:
+        return "source tree does not match trusted pin"
+    if not isinstance(proof["scope"], str) or not proof["scope"].strip() or len(proof["scope"]) > 240:
+        return "invalid proof scope"
+    if expected_scope is None or not isinstance(expected_scope, str) or not expected_scope.strip():
+        return "trusted scope pin is required"
+    if proof["scope"] != expected_scope:
+        return "proof scope does not match trusted pin"
     if not isinstance(proof["test_log_sha256"], str) or not SHA256.fullmatch(proof["test_log_sha256"]):
         return "invalid log SHA256"
     if not isinstance(proof["run_id"], str) or not proof["run_id"].strip() or len(proof["run_id"]) > 160:
@@ -190,20 +208,29 @@ def _verified(row: dict, root: Path, trusted_key_path: Path | None, owner_key_pa
             return "test log checksum mismatch"
     except (EvidenceError, OSError) as exc:
         return str(exc)
-    if trusted_key_path is None or owner_key_path is None:
-        return "independent auditor and owner public keys not configured"
+    if trusted_key_path is None or owner_key_path is None or execution_key_path is None:
+        return "independent auditor, owner, and execution public keys not configured"
     try:
         from cryptography.hazmat.primitives.serialization import load_pem_public_key
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-        payload = {k: proof[k] for k in sorted(keys - {"signature", "owner_signature"})}
+        payload = {k: proof[k] for k in sorted(keys - {"signature", "owner_signature", "execution_signature"})}
         message = json.dumps({"requirement_id": row["id"], "proof": payload}, sort_keys=True, separators=(",", ":")).encode("utf-8")
         raw_key = trusted_key_path.read_bytes()
         key = load_pem_public_key(raw_key)
-        if not isinstance(key, Ed25519PublicKey):
-            return "unsupported attestor key algorithm"
         owner_key = load_pem_public_key(owner_key_path.read_bytes())
-        if not isinstance(owner_key, Ed25519PublicKey) or owner_key.public_bytes_raw() == key.public_bytes_raw():
-            return "owner and auditor keys must be independent Ed25519 identities"
+        execution_key = load_pem_public_key(execution_key_path.read_bytes())
+        if any(not isinstance(candidate, Ed25519PublicKey) for candidate in (key, owner_key, execution_key)):
+            return "auditor, owner, and execution Ed25519 keys required"
+        raw_keys = [candidate.public_bytes_raw() for candidate in (key, owner_key, execution_key)]
+        if len(set(raw_keys)) != 3:
+            return "auditor, owner, and execution keys must be independent"
+        execution_payload = {name: proof[name] for name in (
+            "scope", "source_commit", "source_tree", "requirement_sha256", "test_log_sha256", "run_id", "device")}
+        execution_message = json.dumps(
+            {"schema": "omega.execution-attestation.v2", "requirement_id": row["id"], "proof": execution_payload},
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        execution_signature = base64.b64decode(proof["execution_signature"], validate=True)
+        execution_key.verify(execution_signature, execution_message)
         signature = base64.b64decode(proof["signature"], validate=True)
         owner_signature = base64.b64decode(proof["owner_signature"], validate=True)
         key.verify(signature, message)
@@ -213,9 +240,21 @@ def _verified(row: dict, root: Path, trusted_key_path: Path | None, owner_key_pa
     return None
 
 
-def evaluate(manifest: object, root: Path, trusted_key_path: Path | None = None, owner_key_path: Path | None = None) -> dict:
-    if not isinstance(manifest, dict) or manifest.get("schema") != "omega.acceptance.v1":
+def evaluate(manifest: object, root: Path, trusted_key_path: Path | None = None,
+             owner_key_path: Path | None = None, expected_source_commit: str | None = None,
+             expected_source_tree: str | None = None,
+             execution_key_path: Path | None = None,
+             expected_scope: str | None = None) -> dict:
+    if not isinstance(manifest, dict) or manifest.get("schema") != "omega.acceptance.v3":
         raise EvidenceError("invalid acceptance schema")
+    if (expected_source_commit is None) != (expected_source_tree is None):
+        raise EvidenceError("both trusted source commit and tree pins are required together")
+    if expected_source_commit is not None and (
+            not isinstance(expected_source_commit, str) or not COMMIT.fullmatch(expected_source_commit)):
+        raise EvidenceError("invalid trusted source commit pin")
+    if expected_source_tree is not None and (
+            not isinstance(expected_source_tree, str) or not TREE.fullmatch(expected_source_tree)):
+        raise EvidenceError("invalid trusted source tree pin")
     rows = manifest.get("requirements")
     if not isinstance(rows, list) or len(rows) != 100:
         raise EvidenceError("must contain exactly 100 requirements")
@@ -228,7 +267,10 @@ def evaluate(manifest: object, root: Path, trusted_key_path: Path | None = None,
         if row.get("status") not in {"BLOCKED", "VERIFIED"}:
             raise EvidenceError(f"{row['id']}: invalid status")
         if row["status"] == "VERIFIED":
-            reason = _verified(row, root, trusted_key_path, owner_key_path, catalog[row["id"]]["description_sha256"])
+            reason = _verified(row, root, trusted_key_path, owner_key_path,
+                               catalog[row["id"]]["description_sha256"],
+                               expected_source_commit, expected_source_tree, execution_key_path,
+                               expected_scope)
         else:
             reason = row.get("reason")
             if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
@@ -256,12 +298,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--master-csv", type=Path, help="authorized, local original 100-step CSV; text is not published")
     parser.add_argument("--trusted-pubkey", type=Path, help="independent auditor Ed25519 PEM, not bundled")
     parser.add_argument("--owner-pubkey", type=Path, help="owner Ed25519 PEM, not bundled")
+    parser.add_argument("--execution-pubkey", type=Path, help="independent CI/device execution Ed25519 PEM, not bundled")
+    parser.add_argument("--expected-source-commit", help="trusted exact checkout commit pin for VERIFIED proofs")
+    parser.add_argument("--expected-source-tree", help="trusted exact checkout tree pin for VERIFIED proofs")
+    parser.add_argument("--expected-scope", help="trusted exact project/repository/PR or release scope pin")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--enforce", action="store_true", help="production admission: deny until signed deployment/rollback attestation is implemented")
     modes.add_argument("--enforce-requirements", action="store_true", help="exit nonzero unless all 100 requirement proofs verify (never grants production)")
     args = parser.parse_args(argv)
     try:
-        result = evaluate(_bounded_json_file(args.manifest), args.evidence_root, args.trusted_pubkey, args.owner_pubkey)
+        result = evaluate(_bounded_json_file(args.manifest), args.evidence_root,
+                          args.trusted_pubkey, args.owner_pubkey,
+                          args.expected_source_commit, args.expected_source_tree,
+                          args.execution_pubkey, args.expected_scope)
         if args.master_csv is not None:
             _verify_master_csv(args.master_csv, _load_catalog())
         result["master_source_verified"] = args.master_csv is not None

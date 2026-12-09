@@ -1,5 +1,5 @@
 {
-  "schema": "omega.acceptance.v1",
+  "schema": "omega.acceptance.v3",
   "notice": "Implementation CI evidence is recorded separately and does not verify any of the 100 requirements. No production acceptance; original specification remains authoritative. SHA256 does not prove author identity.",
   "requirements": [
     {
