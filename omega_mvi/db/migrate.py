@@ -57,9 +57,13 @@ def apply(conn, direction="up", *, database_url=None, sentinel=None):
         with conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(91833711)")
             cur.execute("CREATE TABLE IF NOT EXISTS omega_schema_version(version INTEGER PRIMARY KEY)")
-            cur.execute("SELECT version FROM omega_schema_version ORDER BY version DESC")
-            present = {v for (v,) in cur.fetchall()}
-            versions = (1, 2) if direction == "up" else (2, 1)
+            cur.execute("SELECT version FROM omega_schema_version ORDER BY version ASC")
+            history = tuple(v for (v,) in cur.fetchall())
+            ordered = tuple(range(1, VERSION + 1))
+            if history != ordered[:len(history)]:
+                raise ValueError("invalid migration history: expected contiguous supported versions")
+            present = set(history)
+            versions = ordered if direction == "up" else ordered[::-1]
             for version in versions:
                 if (direction == "up") == (version in present):
                     continue
