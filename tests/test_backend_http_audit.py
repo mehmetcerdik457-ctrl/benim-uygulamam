@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 import server
+from test_backend_owner_v1 import gate, post, signed_headers
 
 
 @pytest.fixture
@@ -54,20 +55,20 @@ def test_http_models_without_key_fails_closed(backend_url, monkeypatch):
 
     monkeypatch.setattr(server, "fetch_openai_model_ids", must_not_call_provider)
     status, body = request(backend_url + "/api/models")
-    assert status == 503
-    assert json.loads(body)["error"] == "PROVIDER_NOT_CONFIGURED"
+    assert status == 410
+    assert json.loads(body)["error"] == "LEGACY_ROUTE_DISABLED"
 
 
-def test_http_chat_without_key_fails_closed(backend_url, monkeypatch):
+def test_http_chat_without_key_fails_closed(gate, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     def must_not_call_provider(*args, **kwargs):
         raise AssertionError("provider should not be called without a key")
 
     monkeypatch.setattr(server, "call_openai", must_not_call_provider)
-    status, body = request(
-        backend_url + "/api/chat",
-        method="POST",
-        body=b'{"message":"hello"}',
-    )
+    url, owner, device = gate
+    raw = b'{"message":"hello","allow_external":true}'
+    status, result = post(url, raw, signed_headers(owner, device, raw))
+    body = json.dumps(result)
     assert status == 503
     assert json.loads(body)["error"] == "PROVIDER_NOT_CONFIGURED"
 
@@ -80,34 +81,32 @@ def test_http_research_is_explicitly_unconfigured(backend_url):
     assert payload["request_id"]
 
 
-def test_http_invalid_json_returns_400(backend_url):
-    status, body = request(
-        backend_url + "/api/chat",
-        method="POST",
-        body=b"{invalid-json",
-    )
+def test_http_invalid_json_returns_400(gate):
+    url, owner, device = gate
+    raw = b"{invalid-json"
+    status, result = post(url, raw, signed_headers(owner, device, raw))
+    body = json.dumps(result)
     assert status == 400
     assert json.loads(body)["error"] == "INVALID_JSON"
 
 
-def test_http_blank_message_returns_400_before_provider_call(backend_url, monkeypatch):
+def test_http_blank_message_returns_400_before_provider_call(gate, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "OMEGA_TEST_ONLY_NOT_A_REAL_KEY")
 
     def must_not_call_provider(*args, **kwargs):
         raise AssertionError("provider should not be called for an invalid message")
 
     monkeypatch.setattr(server, "call_openai", must_not_call_provider)
-    status, body = request(
-        backend_url + "/api/chat",
-        method="POST",
-        body=b'{"message":"   "}',
-    )
+    url, owner, device = gate
+    raw = b'{"message":"   "}'
+    status, result = post(url, raw, signed_headers(owner, device, raw))
+    body = json.dumps(result)
     assert status == 400
-    assert json.loads(body)["error"] == "MESSAGE_REQUIRED"
+    assert json.loads(body)["error"] == "MESSAGE_DENIED"
 
 
 def test_provider_exception_cannot_leak_secret_to_response_or_logs(
-    backend_url, monkeypatch, capsys
+    gate, monkeypatch, capsys
 ):
     secret = "OMEGA_SECRET_SENTINEL_DO_NOT_LOG"
     monkeypatch.setenv("OPENAI_API_KEY", secret)
@@ -116,11 +115,10 @@ def test_provider_exception_cannot_leak_secret_to_response_or_logs(
         raise RuntimeError("simulated provider exception containing " + secret)
 
     monkeypatch.setattr(server, "call_openai", simulated_provider_failure)
-    status, body = request(
-        backend_url + "/api/chat",
-        method="POST",
-        body=b'{"message":"hello"}',
-    )
+    url, owner, device = gate
+    raw = b'{"message":"hello","allow_external":true}'
+    status, result = post(url, raw, signed_headers(owner, device, raw))
+    body = json.dumps(result)
     captured = capsys.readouterr()
     assert status == 502
     assert secret not in body
@@ -133,27 +131,25 @@ def test_root_health_alias_is_not_defined(backend_url):
     assert json.loads(body)["error"] == "NOT_FOUND"
 
 
-def test_http_json_array_is_rejected(backend_url):
-    status, body = request(
-        backend_url + "/api/chat",
-        method="POST",
-        body=b"[]",
-    )
+def test_http_json_array_is_rejected(gate):
+    url, owner, device = gate
+    raw = b"[]"
+    status, result = post(url, raw, signed_headers(owner, device, raw))
+    body = json.dumps(result)
     assert status == 400
-    assert json.loads(body)["error"] == "JSON_OBJECT_REQUIRED"
+    assert json.loads(body)["error"] == "INVALID_JSON"
 
 
-def test_http_non_array_attachments_are_rejected(backend_url, monkeypatch):
+def test_http_non_array_attachments_are_rejected(gate, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "OMEGA_TEST_ONLY_NOT_A_REAL_KEY")
 
     def must_not_call_provider(*args, **kwargs):
         raise AssertionError("provider should not be called for invalid attachments")
 
     monkeypatch.setattr(server, "call_openai", must_not_call_provider)
-    status, body = request(
-        backend_url + "/api/chat",
-        method="POST",
-        body=b'{"message":"hello","attachments":{}}',
-    )
+    url, owner, device = gate
+    raw = b'{"message":"hello","attachments":{}}'
+    status, result = post(url, raw, signed_headers(owner, device, raw))
+    body = json.dumps(result)
     assert status == 400
-    assert json.loads(body)["error"] == "ATTACHMENTS_MUST_BE_ARRAY"
+    assert json.loads(body)["error"] == "ATTACHMENTS_DENIED"

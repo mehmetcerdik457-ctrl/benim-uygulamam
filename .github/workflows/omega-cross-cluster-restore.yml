@@ -1,0 +1,50 @@
+name: OMEGA cross-cluster backup restore
+on:
+  pull_request:
+    paths:
+      - 'omega_core/**'
+      - '.github/workflows/omega-cross-cluster-restore.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      source:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_admin
+          POSTGRES_PASSWORD: ci-ephemeral-only
+          POSTGRES_DB: omega_schema4_disposable
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci_admin -d omega_schema4_disposable"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      target:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_admin
+          POSTGRES_PASSWORD: ci-ephemeral-only
+          POSTGRES_DB: omega_schema4_restore_empty
+        ports:
+          - '5433:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci_admin -d omega_schema4_restore_empty"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run disposable full backup and cross-cluster restore
+        env:
+          OMEGA_RESTORE_FIXTURE: omega-two-disposable-clusters-v1
+        shell: bash
+        run: |
+          set -euo pipefail
+          pg_dump --version
+          pg_restore --version
+          bash -n omega_core/ci_cross_cluster_restore.sh
+          bash omega_core/ci_cross_cluster_restore.sh

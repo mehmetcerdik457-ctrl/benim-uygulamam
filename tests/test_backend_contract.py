@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 import server
+from test_backend_owner_v1 import gate, post, signed_headers
 
 
 def test_extract_response_text_nested():
@@ -78,7 +79,7 @@ def test_fetch_openai_model_ids_uses_authenticated_models_endpoint(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def read(self):
+        def read(self, max_bytes):
             return b'{"data":[{"id":"gpt-5.6-luna"},{"id":"other-model"},{"id":7},{}]}'
 
     def fake_urlopen(request, timeout):
@@ -116,7 +117,7 @@ def test_fetch_openai_model_ids_rejects_invalid_shape(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def read(self):
+        def read(self, max_bytes):
             return b'{"models":[]}'
 
     monkeypatch.setattr(server.urllib.request, "urlopen", lambda *args, **kwargs: FakeResponse())
@@ -133,21 +134,14 @@ def test_untrusted_forwarded_header_cannot_change_rate_identity():
     assert server.client_key({}, "192.0.2.1") == "192.0.2.1"
 
 
-def test_provider_exception_text_is_not_returned_or_logged(monkeypatch, capsys):
-    handler = object.__new__(server.Handler)
-    handler.path = "/api/chat"
-    handler.headers = {}
-    handler.client_address = ("192.0.2.1", 1234)
-    monkeypatch.setattr(server, "configured", lambda: True)
-    monkeypatch.setattr(server, "rate_allowed", lambda key: True)
-    monkeypatch.setattr(handler, "_read_json", lambda: {"message": "test"})
-    captured = []
-    monkeypatch.setattr(handler, "_send", lambda *args: captured.append(args))
+def test_provider_exception_text_is_not_returned_or_logged(gate, monkeypatch, capsys):
+    url, owner, device = gate
     def fail(*args):
         raise RuntimeError("TEST_PRIVATE_UPSTREAM_DETAIL")
     monkeypatch.setattr(server, "call_openai", fail)
-    handler.do_POST()
-    assert captured[0][0] == 502
-    assert captured[0][1]["error"] == "UPSTREAM_PROVIDER_ERROR"
-    assert "TEST_PRIVATE_UPSTREAM_DETAIL" not in str(captured)
+    raw = b'{"message":"test","allow_external":true}'
+    status, body = post(url, raw, signed_headers(owner, device, raw))
+    assert status == 502
+    assert body["error"] == "UPSTREAM_PROVIDER_ERROR"
+    assert "TEST_PRIVATE_UPSTREAM_DETAIL" not in str(body)
     assert "TEST_PRIVATE_UPSTREAM_DETAIL" not in capsys.readouterr().out

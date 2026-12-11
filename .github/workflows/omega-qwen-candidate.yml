@@ -1,0 +1,65 @@
+name: OMEGA isolated Qwen candidate
+on:
+  pull_request:
+    paths:
+      - 'local-model/candidate-*.mjs'
+      - 'local-model/runtime-profile*.mjs'
+      - '.github/workflows/omega-qwen-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: local-model
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Asset integrity and CPU profile contracts
+        run: node --test candidate-assets.test.mjs bilingual-quality.test.mjs runtime-profile.test.mjs
+      - name: Install pinned runtime
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Compare real offline model answers
+        env:
+          OMEGA_CANDIDATE_DOWNLOAD: '1'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: timeout 720s node candidate-proof.mjs
+      - name: Verify evidence
+        run: cd candidate-evidence && sha256sum -c SHA256SUMS.txt
+      - name: Publish verified aggregate scores
+        run: |
+          node --input-type=module <<'JS'
+          import {appendFileSync, readFileSync} from 'node:fs';
+          const evidence = JSON.parse(readFileSync('candidate-evidence/qwen.json', 'utf8'));
+          const labels = {
+            zeroShot: 'Original zero-shot',
+            fewShot: 'Original few-shot',
+            holdoutFewShot: 'Holdout few-shot',
+            holdoutInstructed: 'Holdout instructed',
+          };
+          function ratio({strictCorrect, total}) {
+            if (!Number.isInteger(strictCorrect) || !Number.isInteger(total)
+                || strictCorrect < 0 || strictCorrect > total || total < 1) {
+              throw new Error('Invalid aggregate score');
+            }
+            return strictCorrect + '/' + total;
+          }
+          const rows = Object.entries(labels).map(([key, label]) => [
+            label, ratio(evidence[key].en), ratio(evidence[key].tr),
+          ]);
+          const table = ['### Qwen bilingual comparison', '', '| Strategy | English | Turkish |',
+            '| --- | --- | --- |', ...rows.map(row => '| ' + row.join(' | ') + ' |')];
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, table.join('\n') + '\n');
+          const aggregate = rows.map(([label, en, tr]) => label + ' EN ' + en + ' TR ' + tr);
+          console.log('::notice file=local-model/candidate-proof.mjs,line=1,title=OMEGA Qwen scores::' + aggregate.join(' | '));
+          JS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omega-qwen-candidate-evidence
+          path: local-model/candidate-evidence/
+          if-no-files-found: error
+          retention-days: 7
