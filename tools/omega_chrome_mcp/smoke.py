@@ -8,6 +8,8 @@ FLAGS = ['--headless=true', '--isolated=true', '--usageStatistics=false',
          '--javascriptEvaluation=false', '--fileNavigations=false',
          '--experimentalDevtools=false']
 REQUIRED = {'list_pages', 'take_snapshot'}
+DIAGNOSTICS = ('list_console_messages', 'list_network_requests')
+ALLOWED = REQUIRED | set(DIAGNOSTICS)
 FORBIDDEN = {'evaluate_script', 'click', 'fill', 'upload_file', 'type_text'}
 
 def probe(command, timeout=30, fixture=False):
@@ -57,11 +59,29 @@ def probe(command, timeout=30, fixture=False):
             seen.add(cursor)
         receipt['tools_count']=len(names)
         receipt['tool_names']=sorted(names)
-        receipt['checks']['required_tools']=REQUIRED<=names
+        receipt['allowed_tools']=sorted(names & ALLOWED)
+        receipt['denied_tools']=sorted(names - ALLOWED)
+        receipt['executed_tools']=[]
+        receipt['checks']['required_tools']=(REQUIRED if fixture else ALLOWED)<=names
+        def call_tool(request_id, name, page_id=None):
+            if name not in ALLOWED or name not in names:
+                raise PermissionError('Tool not allowed')
+            required=set(schemas[name].get('required',[]))
+            if name=='list_pages':
+                if page_id is not None or required: raise PermissionError('Unexpected list_pages arguments')
+                args={}
+            else:
+                if type(page_id) is not int or page_id<0 or required-{'pageId'}:
+                    raise PermissionError('Invalid page scope or schema')
+                args={'pageId':page_id} if 'pageId' in required else {}
+            response=rpc(request_id,'tools/call',{'name':name,'arguments':args})
+            if not response.get('isError',False) and response.get('content'):
+                receipt['executed_tools'].append(name)
+            return response
         receipt['checks']['restricted_tools_absent']=not bool(FORBIDDEN&names)
         receipt['unexpected_restricted_tools']=sorted(FORBIDDEN&names)
         if all(receipt['checks'].values()):
-            result=rpc(i,'tools/call',{'name':'list_pages','arguments':{}})
+            result=call_tool(i,'list_pages')
             receipt['checks']['list_pages']=not result.get('isError',False) and bool(result.get('content'))
         else: receipt['checks']['list_pages']=False
         receipt['checks']['take_snapshot']=False
@@ -72,9 +92,15 @@ def probe(command, timeout=30, fixture=False):
             page_rows=re.findall(r'^\s*\d+:\s+.+$',text,re.M)
             if len(page_ids)!=1 or len(page_rows)!=1:
                 raise RuntimeError('Expected exactly one blank test page')
-            args={'pageId':int(page_ids[0])} if 'pageId' in schemas['take_snapshot'].get('required',[]) else {}
-            snapshot=rpc(i+1,'tools/call',{'name':'take_snapshot','arguments':args})
+            page_id=int(page_ids[0])
+            snapshot=call_tool(i+1,'take_snapshot',page_id)
             receipt['checks']['take_snapshot']=not snapshot.get('isError',False) and any(c.get('type')=='text' and bool(c.get('text','').strip()) for c in snapshot.get('content',[]))
+            for j,name in enumerate(DIAGNOSTICS,i+2):
+                if name not in names and fixture: continue
+                receipt['checks'][name]=False
+                if not all(v for k,v in receipt['checks'].items() if k!=name): break
+                diagnostic=call_tool(j,name,page_id)
+                receipt['checks'][name]=not diagnostic.get('isError',False) and any(c.get('type')=='text' and bool(c.get('text','').strip()) for c in diagnostic.get('content',[]))
         if all(receipt['checks'].values()): receipt['status']='FIXTURE_PASS' if fixture else 'PASS'
     except Exception as e:
         receipt['error']=f'{type(e).__name__}: {e}'
