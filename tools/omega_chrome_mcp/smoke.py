@@ -1,5 +1,5 @@
 """Read-only MCP smoke test. No personal browser, credentials, or URL navigation."""
-import argparse, json, os, queue, subprocess, sys, threading, time
+import argparse, json, os, queue, re, subprocess, sys, threading, time
 from pathlib import Path
 
 VERSION = '1.16.0'
@@ -46,14 +46,17 @@ def probe(command, timeout=30, fixture=False):
         receipt['checks']['initialize']=bool(init.get('protocolVersion') == '2025-11-25' and 'tools' in init.get('capabilities',{}))
         receipt['checks']['version_match']=init.get('serverInfo',{}).get('version')==VERSION
         send({'jsonrpc':'2.0','method':'notifications/initialized'})
-        names=set(); cursor=None; seen=set(); i=2
+        names=set(); schemas={}; cursor=None; seen=set(); i=2
         while True:
             result=rpc(i,'tools/list',{'cursor':cursor} if cursor else {})
-            names.update(t['name'] for t in result['tools']); cursor=result.get('nextCursor'); i+=1
+            for t in result['tools']:
+                names.add(t['name']); schemas[t['name']]=t.get('inputSchema',{})
+            cursor=result.get('nextCursor'); i+=1
             if not cursor: break
             if cursor in seen or i>20: raise RuntimeError('Invalid tool pagination')
             seen.add(cursor)
         receipt['tools_count']=len(names)
+        receipt['tool_names']=sorted(names)
         receipt['checks']['required_tools']=REQUIRED<=names
         receipt['checks']['restricted_tools_absent']=not bool(FORBIDDEN&names)
         receipt['unexpected_restricted_tools']=sorted(FORBIDDEN&names)
@@ -61,6 +64,17 @@ def probe(command, timeout=30, fixture=False):
             result=rpc(i,'tools/call',{'name':'list_pages','arguments':{}})
             receipt['checks']['list_pages']=not result.get('isError',False) and bool(result.get('content'))
         else: receipt['checks']['list_pages']=False
+        receipt['checks']['take_snapshot']=False
+        if all(v for k,v in receipt['checks'].items() if k!='take_snapshot'):
+            text='\n'.join(c.get('text','') for c in result['content'] if c.get('type')=='text')
+            # Never inspect an existing nonblank page; the isolated runner must start on about:blank.
+            page_ids=re.findall(r'^\s*(\d+):\s+about:blank(?:\s+\[selected\])?\s*$',text,re.M)
+            page_rows=re.findall(r'^\s*\d+:\s+.+$',text,re.M)
+            if len(page_ids)!=1 or len(page_rows)!=1:
+                raise RuntimeError('Expected exactly one blank test page')
+            args={'pageId':int(page_ids[0])} if 'pageId' in schemas['take_snapshot'].get('required',[]) else {}
+            snapshot=rpc(i+1,'tools/call',{'name':'take_snapshot','arguments':args})
+            receipt['checks']['take_snapshot']=not snapshot.get('isError',False) and any(c.get('type')=='text' and bool(c.get('text','').strip()) for c in snapshot.get('content',[]))
         if all(receipt['checks'].values()): receipt['status']='FIXTURE_PASS' if fixture else 'PASS'
     except Exception as e:
         receipt['error']=f'{type(e).__name__}: {e}'
