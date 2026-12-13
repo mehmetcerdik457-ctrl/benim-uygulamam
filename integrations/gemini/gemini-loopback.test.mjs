@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {runBridge} from './gemini-bridge.mjs';
 import {createServer} from './readonly-http.mjs';
 
@@ -34,4 +35,16 @@ test('real disabled MCP rejects valid bearer',async t=>{const x=await scenario(t
 test('model cannot choose shell',async t=>{const x=await scenario(t,{modelCall:'run_shell'});assert.equal(x.result.status,'MODEL_CALL_DENIED');assert.equal(x.hits,0);assert.equal(x.requests.length,1);});
 test('model cannot choose file path',async t=>{const x=await scenario(t,{args:{path:'/etc/passwd'}});assert.equal(x.result.status,'MODEL_CALL_DENIED');assert.equal(x.hits,0);});
 test('disabled bridge never calls either endpoint',async t=>{const x=await scenario(t,{bridgeEnabled:false});assert.equal(x.result.status,'DISABLED');assert.equal(x.hits,0);assert.equal(x.requests.length,0);});
-test('acceptance summary preserves source status or unknown',async t=>{const x=await scenario(t,{task:'omega_acceptance_summary'});assert.equal(x.result.status,'OK');const r=x.result.result;assert.ok(['OBSERVED','UNKNOWN'].includes(r.status));if(r.status==='OBSERVED'){assert.equal(r.total,100);assert.equal(Object.values(r.counts).reduce((a,b)=>a+b,0),100);}else{assert.equal(r.total,null);assert.equal(r.counts,null);}assert.equal(x.hits,1);assert.equal(x.requests.length,2);});
+test('checked-in acceptance evidence must be observed exactly',async t=>{
+ const source=new URL('../../evidence/omega-100-acceptance.json',import.meta.url);
+ const before=readFileSync(source);
+ const rows=JSON.parse(before.toString('utf8')).requirements;
+ assert.equal(rows.length,100);
+ const expected=Object.fromEntries([...new Set(rows.map(row=>row.status))].map(status=>[status,rows.filter(row=>row.status===status).length]));
+ const x=await scenario(t,{task:'omega_acceptance_summary'});
+ assert.equal(x.result.status,'OK');
+ assert.deepEqual(x.result.result,{status:'OBSERVED',total:100,counts:expected});
+ assert.deepEqual(readFileSync(source),before);
+ assert.equal(x.hits,1);
+ assert.equal(x.requests.length,2);
+});
