@@ -1,0 +1,56 @@
+name: OMEGA Chrome MCP acceptance
+on:
+  push:
+    branches:
+      - test/omega-chrome-mcp-acceptance-20261213
+    paths:
+      - .github/workflows/omega-chrome-mcp.yml
+      - tools/omega_chrome_mcp/**
+      - omega_mvi/integrations/registry.py
+      - tests/test_chrome_mcp_registry.py
+      - tests/test_chrome_mcp_registry_bridge.py
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tools/omega_chrome_mcp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, node24
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0, node24
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify prerequisites
+        run: |
+          test "$(id -u)" != 0
+          node --version
+          npm --version
+          python3 --version
+          google-chrome --version
+      - name: Offline regression
+        run: python3 -W error::ResourceWarning -m unittest -v
+      - name: Registry authorization regression
+        working-directory: .
+        run: python3 -W error::ResourceWarning -m unittest discover -s tests -p test_chrome_mcp_registry.py -v
+      - name: Registry bridge regression
+        working-directory: .
+        run: python3 -W error::ResourceWarning -m unittest discover -s tests -p test_chrome_mcp_registry_bridge.py -v
+      - name: Official MCP live acceptance through registry
+        working-directory: .
+        env:
+          CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS: '1'
+        run: python3 -m tools.omega_chrome_mcp.registry_acceptance --live --output tools/omega_chrome_mcp/live-receipt.json
+      - name: Upload live receipt if produced
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, node24
+        with:
+          name: omega-chrome-mcp-receipt
+          path: tools/omega_chrome_mcp/live-receipt.json
+          if-no-files-found: error
+          retention-days: 7

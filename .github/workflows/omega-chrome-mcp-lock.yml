@@ -1,0 +1,53 @@
+name: OMEGA Chrome MCP lock candidate
+on:
+  push:
+    branches:
+      - test/omega-chrome-mcp-acceptance-20261213
+    paths:
+      - .github/workflows/omega-chrome-mcp-lock.yml
+permissions:
+  contents: read
+jobs:
+  lock-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Resolve lock candidate without installing packages or running scripts
+        run: |
+          mkdir -p "$RUNNER_TEMP/omega-chrome-mcp-lock"
+          cd "$RUNNER_TEMP/omega-chrome-mcp-lock"
+          printf '%s\n' '{"name":"omega-chrome-mcp-lock","version":"1.0.0","private":true,"dependencies":{"chrome-devtools-mcp":"1.16.0"}}' > package.json
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+      - name: Validate candidate provenance and integrity metadata
+        run: |
+          cd "$RUNNER_TEMP/omega-chrome-mcp-lock"
+          python3 - <<'PY'
+          import json, pathlib, re, urllib.parse
+          lock = json.loads(pathlib.Path('package-lock.json').read_text())
+          assert lock['lockfileVersion'] == 3
+          packages = lock['packages']
+          assert packages['']['dependencies'] == {'chrome-devtools-mcp': '1.16.0'}
+          assert packages['node_modules/chrome-devtools-mcp']['version'] == '1.16.0'
+          for name, package in packages.items():
+              if not name:
+                  continue
+              assert not package.get('link'), name
+              assert isinstance(package.get('version'), str), name
+              url = urllib.parse.urlsplit(package['resolved'])
+              assert url.scheme == 'https' and url.netloc == 'registry.npmjs.org', name
+              assert re.fullmatch(r'sha512-[A-Za-z0-9+/]+={0,2}', package['integrity']), name
+          print('Candidate entries:', len(packages) - 1)
+          PY
+          sha256sum package.json package-lock.json > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Upload candidate only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omega-chrome-mcp-lock-candidate
+          path: ${{ runner.temp }}/omega-chrome-mcp-lock/
+          if-no-files-found: error
+          retention-days: 7

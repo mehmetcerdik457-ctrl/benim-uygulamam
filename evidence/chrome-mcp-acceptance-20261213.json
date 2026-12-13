@@ -1,0 +1,50 @@
+{
+  "schema": "omega.chrome-mcp.acceptance.v1",
+  "scope": "isolated CI only; not production or personal account integration",
+  "status": "LIVE_MCP_VERIFIED",
+  "source_commit": "f88276873788ab79760ddf37a382214b03acd14b",
+  "run_id": 49086686433,
+  "job_id": 150993628456,
+  "artifact_id": 16664422999,
+  "artifact_zip_sha256": "e1538c11b3f7bb35aa23fa89d9a49a8db4c80f60560efc63f3943173f162057b",
+  "artifact_verified_locally": true,
+  "ci": {
+    "privacy_guard": {
+      "run_id": 49086686642,
+      "conclusion": "success"
+    },
+    "ci": {
+      "run_id": 49086686648,
+      "conclusion": "success"
+    },
+    "offline_regression": {
+      "passed": 6,
+      "total": 6
+    }
+  },
+  "receipt": {
+    "version_requested": "1.16.0",
+    "fixture": false,
+    "checks": {
+      "initialize": true,
+      "version_match": true,
+      "required_tools": true,
+      "restricted_tools_absent": true,
+      "list_pages": true
+    },
+    "status": "PASS",
+    "server_info": {
+      "name": "chrome_devtools",
+      "title": "Chrome DevTools MCP server",
+      "version": "1.16.0"
+    },
+    "tools_count": 26,
+    "unexpected_restricted_tools": []
+  },
+  "limitations": [
+    "Only list_pages was called; discovery does not prove execution of all 26 tools.",
+    "No personal Google account, Gemini, Android, KRAL or DOT connection validated.",
+    "No production acceptance or merge authorization.",
+    "Node 20 action runtime deprecation and transitive npm dependency locking remain unresolved."
+  ]
+}

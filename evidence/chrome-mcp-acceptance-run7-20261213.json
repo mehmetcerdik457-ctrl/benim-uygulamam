@@ -1,0 +1,148 @@
+{
+  "schema": "omega.chrome_mcp.evidence.v1",
+  "source_commit": "7fdcf94c11d0c7805404cd961644f97273b1c952",
+  "run_id": 49106167314,
+  "job_id": 151055156263,
+  "artifact_id": 16673320433,
+  "artifact_zip_sha256": "b92797a94dd0b6cb165efb234601cb5d805546797aeb71ff2dd18f3af0faf5ee",
+  "artifact_digest_verified": true,
+  "ci_runs": [
+    {
+      "id": 49106167314,
+      "conclusion": "success"
+    },
+    {
+      "id": 49106167396,
+      "conclusion": "success"
+    },
+    {
+      "id": 49106167405,
+      "conclusion": "success"
+    }
+  ],
+  "regression_tests": {
+    "passed": 22,
+    "failed": 0,
+    "suites": {
+      "mcp": 12,
+      "registry": 4,
+      "bridge": 6
+    }
+  },
+  "live_receipt": {
+    "version_requested": "1.16.0",
+    "fixture": false,
+    "checks": {
+      "initialize": true,
+      "version_match": true,
+      "required_tools": true,
+      "restricted_tools_absent": true,
+      "list_pages": true,
+      "take_snapshot": true,
+      "list_console_messages": true,
+      "list_network_requests": true
+    },
+    "status": "PASS",
+    "server_info": {
+      "name": "chrome_devtools",
+      "title": "Chrome DevTools MCP server",
+      "version": "1.16.0"
+    },
+    "tools_count": 26,
+    "tool_names": [
+      "close_page",
+      "emulate",
+      "get_console_message",
+      "get_css_styles",
+      "get_devtools_comments",
+      "get_network_request",
+      "lighthouse_audit",
+      "list_console_messages",
+      "list_network_requests",
+      "list_pages",
+      "navigate_page",
+      "new_page",
+      "open_devtools",
+      "performance_analyze_insight",
+      "performance_start_trace",
+      "performance_stop_trace",
+      "resize_page",
+      "resolve_devtools_comment",
+      "reveal_in_devtools",
+      "screencast_start",
+      "screencast_stop",
+      "select_page",
+      "take_heapsnapshot",
+      "take_screenshot",
+      "take_snapshot",
+      "wait_for"
+    ],
+    "allowed_tools": [
+      "list_console_messages",
+      "list_network_requests",
+      "list_pages",
+      "take_snapshot"
+    ],
+    "denied_tools": [
+      "close_page",
+      "emulate",
+      "get_console_message",
+      "get_css_styles",
+      "get_devtools_comments",
+      "get_network_request",
+      "lighthouse_audit",
+      "navigate_page",
+      "new_page",
+      "open_devtools",
+      "performance_analyze_insight",
+      "performance_start_trace",
+      "performance_stop_trace",
+      "resize_page",
+      "resolve_devtools_comment",
+      "reveal_in_devtools",
+      "screencast_start",
+      "screencast_stop",
+      "select_page",
+      "take_heapsnapshot",
+      "take_screenshot",
+      "wait_for"
+    ],
+    "executed_tools": [
+      "list_pages",
+      "take_snapshot",
+      "list_console_messages",
+      "list_network_requests"
+    ],
+    "unexpected_restricted_tools": [],
+    "registry_audit": [
+      [
+        "chrome_devtools_mcp",
+        "REGISTER",
+        "OK"
+      ],
+      [
+        "chrome_devtools_mcp",
+        "HEALTH",
+        "CONNECTED"
+      ],
+      [
+        "chrome_devtools_mcp",
+        "EXECUTE",
+        "SUCCESS"
+      ]
+    ],
+    "registry_mode": "isolated_acceptance_only",
+    "production_acceptance": false
+  },
+  "ci_hardening": {
+    "node20_deprecation_warning_present": false,
+    "package_manager_cache": false,
+    "action_runtime": "node24",
+    "scope": "acceptance job only"
+  },
+  "scope": {
+    "production_acceptance": false,
+    "personal_account_connection": false,
+    "isolated_blank_page_only": true
+  }
+}

@@ -110,4 +110,7 @@ def build_default_omega_registry():
                  ("inference:local_only",), None, False))
     reg.register(ConnectorSpec("postgres_18", "PostgreSQL", "database",
                  ("db:read", "db:append_audit", "db:backup_verify"), "OMEGA_PG_DSN"))
+    # Registration is inventory only; a past CI receipt is not a live health probe.
+    reg.register(ConnectorSpec("chrome_devtools_mcp", "Chrome DevTools MCP", "browser_diagnostics",
+                 ("browser:diagnostics_isolated",), None, True))
     return reg
