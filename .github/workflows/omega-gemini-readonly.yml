@@ -19,5 +19,5 @@ jobs:
       - name: Test local MCP and policy
         run: |
           node --version
-          node --test integrations/gemini/readonly-stdio.test.mjs
+          node --test integrations/gemini/readonly-stdio.test.mjs integrations/gemini/readonly-http.test.mjs
           node --input-type=module -e 'import {selfTest} from "./integrations/gemini/readonly-admission.mjs"; console.log(JSON.stringify(selfTest()));'
