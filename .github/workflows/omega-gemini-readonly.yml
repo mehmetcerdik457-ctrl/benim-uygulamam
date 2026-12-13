@@ -1,0 +1,23 @@
+name: OMEGA Gemini read-only MCP
+on:
+  pull_request:
+    paths:
+      - 'integrations/gemini/**'
+      - 'evidence/omega-100-acceptance.json'
+      - '.github/workflows/omega-gemini-readonly.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-stdio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test local MCP and policy
+        run: |
+          node --version
+          node --test integrations/gemini/readonly-stdio.test.mjs
+          node --input-type=module -e 'import {selfTest} from "./integrations/gemini/readonly-admission.mjs"; console.log(JSON.stringify(selfTest()));'
