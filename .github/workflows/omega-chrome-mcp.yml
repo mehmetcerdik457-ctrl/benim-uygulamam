@@ -6,6 +6,8 @@ on:
     paths:
       - .github/workflows/omega-chrome-mcp.yml
       - tools/omega_chrome_mcp/**
+      - omega_mvi/integrations/registry.py
+      - tests/test_chrome_mcp_registry.py
 permissions:
   contents: read
 jobs:
@@ -31,6 +33,9 @@ jobs:
           google-chrome --version
       - name: Offline regression
         run: python3 -W error::ResourceWarning -m unittest -v
+      - name: Registry authorization regression
+        working-directory: .
+        run: python3 -W error::ResourceWarning -m unittest discover -s tests -p test_chrome_mcp_registry.py -v
       - name: Official MCP live acceptance
         env:
           CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS: '1'
