@@ -1,0 +1,45 @@
+name: OMEGA Chrome MCP acceptance
+on:
+  push:
+    branches:
+      - test/omega-chrome-mcp-acceptance-20261213
+    paths:
+      - .github/workflows/omega-chrome-mcp.yml
+      - tools/omega_chrome_mcp/**
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tools/omega_chrome_mcp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify prerequisites
+        run: |
+          test "$(id -u)" != 0
+          node --version
+          npm --version
+          python3 --version
+          google-chrome --version
+      - name: Offline regression
+        run: python3 -W error::ResourceWarning -m unittest -v
+      - name: Official MCP live acceptance
+        env:
+          CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS: '1'
+        run: python3 smoke.py --live --output live-receipt.json
+      - name: Upload live receipt if produced
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: omega-chrome-mcp-receipt
+          path: tools/omega_chrome_mcp/live-receipt.json
+          if-no-files-found: warn
+          retention-days: 7
