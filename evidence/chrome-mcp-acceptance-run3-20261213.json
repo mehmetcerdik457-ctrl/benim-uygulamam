@@ -1,0 +1,112 @@
+{
+  "schema": "omega.chrome_mcp.evidence.v1",
+  "source_commit": "10a87fb14751830867b9a08b249844f99ed49448",
+  "run_id": 49087443579,
+  "job_id": 150996115206,
+  "artifact_id": 16664433015,
+  "artifact_zip_sha256": "9e615ff26acb8ce25d4e1e7451e057f54447546db6521ea80ea8a9fcb1c0793e",
+  "source_finished_utc": "2026-12-13T08:31:01Z",
+  "artifact_digest_verified": true,
+  "ci_runs": [
+    {
+      "id": 49087443579,
+      "conclusion": "success"
+    },
+    {
+      "id": 49087443983,
+      "conclusion": "success"
+    },
+    {
+      "id": 49087443914,
+      "conclusion": "success"
+    }
+  ],
+  "regression_tests": {
+    "passed": 10,
+    "failed": 0
+  },
+  "live_receipt": {
+    "version_requested": "1.16.0",
+    "fixture": false,
+    "checks": {
+      "initialize": true,
+      "version_match": true,
+      "required_tools": true,
+      "restricted_tools_absent": true,
+      "list_pages": true,
+      "take_snapshot": true
+    },
+    "status": "PASS",
+    "server_info": {
+      "name": "chrome_devtools",
+      "title": "Chrome DevTools MCP server",
+      "version": "1.16.0"
+    },
+    "tools_count": 26,
+    "tool_names": [
+      "close_page",
+      "emulate",
+      "get_console_message",
+      "get_css_styles",
+      "get_devtools_comments",
+      "get_network_request",
+      "lighthouse_audit",
+      "list_console_messages",
+      "list_network_requests",
+      "list_pages",
+      "navigate_page",
+      "new_page",
+      "open_devtools",
+      "performance_analyze_insight",
+      "performance_start_trace",
+      "performance_stop_trace",
+      "resize_page",
+      "resolve_devtools_comment",
+      "reveal_in_devtools",
+      "screencast_start",
+      "screencast_stop",
+      "select_page",
+      "take_heapsnapshot",
+      "take_screenshot",
+      "take_snapshot",
+      "wait_for"
+    ],
+    "unexpected_restricted_tools": []
+  },
+  "scope": {
+    "executed_tools": [
+      "list_pages",
+      "take_snapshot"
+    ],
+    "discovered_not_executed": [
+      "close_page",
+      "emulate",
+      "get_console_message",
+      "get_css_styles",
+      "get_devtools_comments",
+      "get_network_request",
+      "lighthouse_audit",
+      "list_console_messages",
+      "list_network_requests",
+      "navigate_page",
+      "new_page",
+      "open_devtools",
+      "performance_analyze_insight",
+      "performance_start_trace",
+      "performance_stop_trace",
+      "resize_page",
+      "resolve_devtools_comment",
+      "reveal_in_devtools",
+      "screencast_start",
+      "screencast_stop",
+      "select_page",
+      "take_heapsnapshot",
+      "take_screenshot",
+      "wait_for"
+    ],
+    "isolated_blank_page_only": true,
+    "production_acceptance": false,
+    "personal_account_connection": false,
+    "notes": "Discovery is not execution or authorization. This evidence is not an owner signature or a complete security sandbox."
+  }
+}
