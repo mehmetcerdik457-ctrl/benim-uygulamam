@@ -1,0 +1,16 @@
+name: OMEGA MCP policy tests
+on:
+  push:
+    branches: ['test/chrome-mcp-20261225']
+    paths: ['backend/chrome_mcp_policy.py', 'tests/test_chrome_mcp_policy.py', '.github/workflows/omega-mcp-policy-test.yml']
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_chrome_mcp_policy.py -v
