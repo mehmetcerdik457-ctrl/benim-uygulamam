@@ -1,0 +1,59 @@
+name: Isolated Chrome MCP smoke
+on:
+  push:
+    branches: ['test/chrome-mcp-20261225']
+    paths: ['.github/workflows/omega-chrome-mcp-smoke.yml']
+permissions: {}
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Official MCP handshake
+        shell: bash
+        env:
+          CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS: '1'
+          npm_config_fetch_retries: '0'
+          npm_config_fetch_timeout: '30000'
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, select, time
+          p = subprocess.Popen(['npx','--yes','chrome-devtools-mcp@1.16.0','--headless=true','--isolated=true','--usageStatistics=false','--performanceCrux=false','--categoryInput=false','--javascriptEvaluation=false','--fileNavigations=false','--experimentalDevtools=false'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+          def send(m):
+              p.stdin.write(json.dumps(m)+'\n')
+              p.stdin.flush()
+          def rpc(i, method, params):
+              send(dict(jsonrpc='2.0',id=i,method=method,params=params))
+              deadline=time.monotonic()+90
+              while time.monotonic()<deadline:
+                  if not select.select([p.stdout],[],[],max(0,deadline-time.monotonic()))[0]:
+                      break
+                  line=p.stdout.readline()
+                  if not line: raise RuntimeError('Server exited')
+                  m=json.loads(line)
+                  if m.get('id')==i:
+                      if 'error' in m: raise RuntimeError(method+' failed')
+                      return m['result']
+              raise TimeoutError(method)
+          try:
+              init=rpc(1,'initialize',dict(protocolVersion='2025-11-25',capabilities={},clientInfo=dict(name='omega-smoke',version='1.0')))
+              assert init['serverInfo']['version']=='1.16.0', 'Version mismatch'
+              send(dict(jsonrpc='2.0',method='notifications/initialized'))
+              names=set()
+              cursor=None
+              for i in range(2,22):
+                  r=rpc(i,'tools/list',{'cursor':cursor} if cursor else {})
+                  names.update(t['name'] for t in r['tools'])
+                  cursor=r.get('nextCursor')
+                  if not cursor: break
+              assert not cursor, 'Pagination incomplete'
+              assert {'list_pages','take_snapshot'} <= names
+              assert not names.intersection({'evaluate_script','click','fill','upload_file','type_text'})
+              r=rpc(22,'tools/call',dict(name='list_pages',arguments={}))
+              assert not r.get('isError') and r.get('content')
+              print('OFFICIAL_MCP_SMOKE_PASS')
+          finally:
+              p.terminate()
+              try: p.wait(timeout=5)
+              except subprocess.TimeoutExpired: p.kill(); p.wait()
+          PY
